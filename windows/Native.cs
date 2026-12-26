@@ -95,6 +95,40 @@ static class Reach
 /// Apply the same dot or transparent image to every standard Windows pointer.
 static class SystemPointer
 {
+    // Browsers supply their own HCURSOR during autoscroll, outside the system scheme.
+    [DllImport("Magnification.dll")] static extern bool MagInitialize();
+    [DllImport("Magnification.dll")] static extern bool MagShowSystemCursor(bool show);
+    [DllImport("Magnification.dll")] static extern bool MagUninitialize();
+    public static volatile bool Hidden;
+    public static System.Threading.EventWaitHandle VisibilityGuard;
+
+    public static void RecoverVisibility()
+    {
+        if (!MagInitialize()) return;
+        try { MagShowSystemCursor(true); }
+        finally { MagUninitialize(); }
+    }
+
+    public static bool Hide()
+    {
+        lock (gate)
+        {
+            if (Hidden) return true;
+            if (changed || (Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess)) return false;
+            try
+            {
+                if (!MagInitialize()) return false;
+                VisibilityGuard?.Set();
+                if (MagShowSystemCursor(false)) return Hidden = true;
+                VisibilityGuard?.Reset();
+                MagUninitialize();
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+    }
+
     static readonly uint[] Ids = {
         32512, 32513, 32514, 32515, 32516, // arrow, text, wait, crosshair, up
         32642, 32643, 32644, 32645, 32646, // diagonal, horizontal, vertical and all-direction sizing
@@ -112,20 +146,38 @@ static class SystemPointer
             changed = true;
         }
     }
-    public static void Restore(bool force = false) { lock (gate) { if (!changed && !force) return; Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0); changed = false; } }   // reload the user's own set
+    public static void Restore(bool force = false)
+    {
+        lock (gate)
+        {
+            if (Hidden)
+            {
+                if (MagShowSystemCursor(true)) VisibilityGuard?.Reset();
+                MagUninitialize();
+                Hidden = false;
+            }
+            if (changed || force) Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0);
+            changed = false;
+        }
+    }
+
+    public static void DrawDot(Surface s, double scale)
+    {
+        s.Clear();
+        using (var g = System.Drawing.Graphics.FromImage(s.bmp))
+        {
+            float r = 4.5f * (float)scale, m = s.w / 2f; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.FillEllipse(System.Drawing.Brushes.White, m - r, m - r, 2 * r, 2 * r); float q = r - 1.5f * (float)scale;
+            using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(64, 64, 64))) g.FillEllipse(b, m - q, m - q, 2 * q, 2 * q);
+        }
+    }
 
     static IntPtr Make(bool dot, double scale)
     {
         int n = Math.Max(32, Native.GetSystemMetrics(13));
         using (var s = new Surface(n, n))
         {
-            s.Clear();
-            if (dot) using (var g = System.Drawing.Graphics.FromImage(s.bmp))
-                {
-                    float r = 4.5f * (float)scale, m = n / 2f; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    g.FillEllipse(System.Drawing.Brushes.White, m - r, m - r, 2 * r, 2 * r); float q = r - 1.5f * (float)scale;
-                    using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(64, 64, 64))) g.FillEllipse(b, m - q, m - q, 2 * q, 2 * q);
-                }
+            if (dot) DrawDot(s, scale); else s.Clear();
             var pixels = new byte[n * n * 4]; Marshal.Copy(s.bits, pixels, 0, pixels.Length);
             int row = (n + 15) / 16 * 2; var mask = new byte[row * n]; for (int i = 0; i < mask.Length; i++) mask[i] = 255;
             var info = new Native.ICONINFO { x = n / 2, y = n / 2, mask = Native.CreateBitmap(n, n, 1, 1, mask), color = Native.CreateBitmap(n, n, 1, 32, pixels) };
