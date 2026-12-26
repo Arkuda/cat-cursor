@@ -92,10 +92,15 @@ static class Reach
     }
 }
 
-/// Swaps Windows' arrow for a dot (or for nothing). Text, hand and resize pointers carry meaning, so those stay as they are.
+/// Apply the same dot or transparent image to every standard Windows pointer.
 static class SystemPointer
 {
-    static readonly uint[] Ids = { 32512, 32650 };      // the arrow, and the arrow with a spinner
+    static readonly uint[] Ids = {
+        32512, 32513, 32514, 32515, 32516, // arrow, text, wait, crosshair, up
+        32642, 32643, 32644, 32645, 32646, // diagonal, horizontal, vertical and all-direction sizing
+        32648, 32649, 32650, 32651,        // unavailable, link, starting, help
+        32671, 32672                       // location and person
+    };
     public static readonly IntPtr Arrow = Native.LoadCursor(IntPtr.Zero, (IntPtr)32512), Starting = Native.LoadCursor(IntPtr.Zero, (IntPtr)32650), Wait = Native.LoadCursor(IntPtr.Zero, (IntPtr)32514);
     static readonly object gate = new object(); static bool changed;
 
@@ -127,12 +132,12 @@ static class SystemPointer
             var c = Native.CreateIconIndirect(ref info); Native.DeleteObject(info.mask); Native.DeleteObject(info.color); return c;
         }
     }
-    /// What the arrow looks like right now, as a number. For the tests.
-    public static unsafe long Fingerprint()
+    /// What a system pointer looks like right now, as a number. For the tests.
+    public static unsafe long Fingerprint(int id = 32512)
     {
         using (var s = new Surface(64, 64))
         {
-            s.Clear(); Native.DrawIconEx(s.dc, 0, 0, Native.LoadCursor(IntPtr.Zero, (IntPtr)32512), 64, 64, 0, IntPtr.Zero, 3); Native.GdiFlush();
+            s.Clear(); Native.DrawIconEx(s.dc, 0, 0, Native.LoadCursor(IntPtr.Zero, (IntPtr)id), 64, 64, 0, IntPtr.Zero, 3); Native.GdiFlush();
             long h = 17; var p = (uint*)s.bits; for (int i = 0; i < 64 * 64; i++) h = h * 31 + p[i]; return h;
         }
     }

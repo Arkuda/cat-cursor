@@ -117,8 +117,10 @@ static class SelfTest
         foreach (var a in new[] { Act.run, Act.leftPaw, Act.roll, Act.meow, Act.fall }) Check("shows " + a, seen.Contains(a));
 
         // Real input, sent through Windows itself
+        var originals = new[] { 32649, 32513, 32644, 32645, 32514 }.ToDictionary(id => id, SystemPointer.Fingerprint);
         long arrow = SystemPointer.Fingerprint(); seen.Clear(); o = new Overlay(model); o.watch = (t, s, f) => { lock (seen) seen.Add(f.anim.act); };
         o.Start(); Thread.Sleep(1500); long dot = SystemPointer.Fingerprint(); Check("the arrow turns into a dot", dot != arrow);
+        foreach (var id in originals.Keys) Check("dot for pointer " + id, SystemPointer.Fingerprint(id) == dot);
         void Send(int x, int y, int data, int flags) => Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = x, dy = y, data = data, flags = flags } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
         void Move(double x, double y) => Send((int)(x * 65535), (int)(y * 65535), 0, 0x8001);
         bool Saw(Act a) { lock (seen) return seen.Contains(a); }
@@ -133,11 +135,13 @@ static class SelfTest
         bool Soon(Func<bool> f) => SpinWait.SpinUntil(() => { Thread.Sleep(30); return f(); }, 3000);
         Check("asks Windows what it may hear", Reach.Now() == Hearing.all, Reach.Now());
         Key(); Check("typing hides the dot", Soon(() => SystemPointer.Fingerprint() != dot && SystemPointer.Fingerprint() != arrow));
+        Check("typing hides the other pointers", Soon(() => originals.Keys.All(id => SystemPointer.Fingerprint(id) == SystemPointer.Fingerprint())));
         o.hearing = () => Hearing.administrator; Check("the dot is back in an administrator program", Soon(() => SystemPointer.Fingerprint() == dot));
         Key(); Thread.Sleep(700); Check("and stays there", SystemPointer.Fingerprint() == dot);
         o.hearing = () => Hearing.elsewhere; Check("the permission screen gets the normal arrow", Soon(() => SystemPointer.Fingerprint() == arrow));
         o.hearing = () => Hearing.all; Check("and the dot returns after it", Soon(() => SystemPointer.Fingerprint() == dot));
-        o.Stop(); Check("gives the arrow back", SystemPointer.Fingerprint() == arrow); Check("no errors", o.failed == null, o.failed);
+        o.Stop(); Check("gives the arrow back", Soon(() => SystemPointer.Fingerprint() == arrow)); Check("no errors", o.failed == null, o.failed);
+        foreach (var p in originals) Check("restores pointer " + p.Key, Soon(() => SystemPointer.Fingerprint(p.Key) == p.Value));
         File.WriteAllText(Path.Combine(dir, "screen.txt"), log.ToString()); return ok;
     }
 
