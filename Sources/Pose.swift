@@ -41,21 +41,21 @@ struct Pose {
     var tailUp: Float = 0.98, tailCurl: Float = 0.135, tailSide: Float = 0, tailSideCurl: Float = 0
     var rollX: Float = 0, rollY: Float = 0, lift: Float = 0, hipR: Float = 14.5
     var chestR: Float = 13.5, eyeOpen: Float = 1, mouth: Float = 0, tuck: Float = 0
-    var squash: Float = 0, tailWave: Float = 0.1      // squash > 0 is tall and thin, < 0 is short and wide
+    var squash: Float = 0, tailWave: Float = 0.1, slide: Float = 0, tailIn: Float = 0      // squash > 0 is tall and thin, < 0 is short and wide
 
     /// How fast each joint follows its target, and how much it swings past (1 = not at all). Loose parts swing most.
     static let speed: Pose = {
         var p = Pose(); let feet = V3(repeating: 1.5), one = V3(repeating: 1)
         p.hip = one; p.chest = one; p.head = one * 0.82; p.fl = feet; p.fr = feet; p.hl = feet; p.hr = feet; p.tailBase = one
         p.headYaw = 0.8; p.headPitch = 0.8; p.headRoll = 0.7; p.earBack = 0.95; p.tailUp = 0.55; p.tailCurl = 0.42; p.tailSide = 0.5; p.tailSideCurl = 0.4
-        p.rollX = 0.8; p.rollY = 0.8; p.lift = 1; p.hipR = 1; p.chestR = 1; p.eyeOpen = 2; p.mouth = 1.4; p.tuck = 1.2; p.squash = 0.9; p.tailWave = 0.6
+        p.rollX = 0.8; p.rollY = 0.8; p.lift = 1; p.hipR = 1; p.chestR = 1; p.eyeOpen = 2; p.mouth = 1.4; p.tuck = 1.2; p.squash = 0.9; p.tailWave = 0.6; p.slide = 1; p.tailIn = 0.7
         return p
     }()
     static let calm: Pose = {
         var p = Pose(); let feet = V3(repeating: 1), body = V3(repeating: 0.68)
         p.hip = body; p.chest = body; p.head = V3(repeating: 0.55); p.fl = feet; p.fr = feet; p.hl = feet; p.hr = feet; p.tailBase = V3(repeating: 1)
         p.headYaw = 0.6; p.headPitch = 0.5; p.headRoll = 0.5; p.earBack = 0.35; p.tailUp = 0.75; p.tailCurl = 0.7; p.tailSide = 0.5; p.tailSideCurl = 0.55
-        p.rollX = 0.8; p.rollY = 1; p.lift = 0.8; p.hipR = 0.6; p.chestR = 0.6; p.eyeOpen = 1; p.mouth = 0.7; p.tuck = 1; p.squash = 0.34; p.tailWave = 1
+        p.rollX = 0.8; p.rollY = 1; p.lift = 0.8; p.hipR = 0.6; p.chestR = 0.6; p.eyeOpen = 1; p.mouth = 0.7; p.tuck = 1; p.squash = 0.34; p.tailWave = 1; p.slide = 0.8; p.tailIn = 1
         return p
     }()
 
@@ -94,9 +94,12 @@ final class Animator {
     private(set) var wind: Float = 0 // lifts a cape: 0 hangs, 1 flies straight back
     private var blinkAt: Float = 2, twitchAt: Float = 3
     var toys = Plaything.yarn        // what it may play with
+    var kin: Rodent?                 // set for hamsters, rats and mice, which move in their own way (see "Rodents" below)
     private(set) var toy = Plaything.yarn, toyTime: Float = 0, toyShow: Float = 0      // the toy in use; it pops in, and shrinks away when play stops
 
-    var finished: Bool { act.duration.map { t >= $0 } ?? false }
+    /// A rodent takes its time over a stretch.
+    private var duration: Float? { kin != nil && act == .stretch ? 2.6 : act.duration }
+    var finished: Bool { duration.map { t >= $0 } ?? false }
 
     func play(_ a: Act, restart: Bool = false) {
         guard a != act || restart else { return }
@@ -111,7 +114,7 @@ final class Animator {
         default: break
         }
         act = a; t = 0
-        if a == .play { toy = toys.pick }
+        if a == .play { toy = kin == nil ? toys.pick : .wheel }
         if a == .roll { rollAngle = 0 }
     }
     func snap() { pose = target(); motion = Pose.still }
@@ -119,20 +122,22 @@ final class Animator {
 
     func step(_ dt: Float) {
         time += dt
+        if act == .play, (toy == .wheel) != (kin != nil) { play(.play, restart: true) }      // changed into another animal while playing
         wind += ((act == .run ? 1 : act == .walk || act == .drag ? 0.45 : act == .fall ? 0.7 : 0) - wind) * (1 - exp(-7 * dt))
-        let d = act.duration
+        let d = duration
         // While the button is held, freeze the tap at the moment of contact.
         if held, act == .leftPaw || act == .rightPaw || act == .bothPaws, t > 0.16 { t = 0.16 } else { t += dt }
         if let d, t > d { t = d }
         if act == .play { toyTime = t }
         toyShow += ((act == .play ? 1 : 0) - toyShow) * (1 - exp(-(act == .play ? 9 : 16) * dt))
-        phase = frac(phase + gait * dt)
+        phase = frac(phase + gait * (kin == nil ? 1 : act == .run ? 1.7 : act == .walk ? 1.9 : 1) * dt)      // short legs take more steps
         if act == .roll { rollAngle += rollSpeed * dt }
         if time > blinkAt + 0.16 { blinkAt = time + .random(in: 1.8...4.5) }
         if time > twitchAt + 0.25 { twitchAt = time + .random(in: 2.5...6) }
         let rate: Float
         switch act {
         case .leftPaw, .rightPaw, .bothPaws: rate = 46
+        case .walk where kin != nil, .run where kin != nil, .play where toy == .wheel: rate = 52
         case .walk, .run, .drag, .roll: rate = 34
         case .sleep, .sit, .loading: rate = 11
         case .play: rate = 24
@@ -153,16 +158,20 @@ final class Animator {
         switch act {
         case .sleep: return t > 0.8 ? .closed : .open
         case .purr, .meow: return .happy
+        case .sit where kin != nil && washing != nil: return .closed
         case .play: return toy.happy(t) ? .happy : .open
         case .fall: return .dizzy
         case .wake: return t < 0.55 ? .closed : .open
+        case .stretch where kin != nil: return t > 1.0 && t < 2.0 ? .closed : .open
         case .stretch: return t > 0.35 && t < 0.95 ? .closed : .open
         default: return .open
         }
     }
     /// Extra turn on top of the heading (spinning, turning while purring).
-    var spin: Float {
+    var spin: Float { turned + (toy == .wheel ? wrapAngle((cos(heading) <= 0 ? -2.85 : -0.3) - heading) * toyShow : 0) }      // a wheel is seen from the side
+    private var turned: Float {
         switch act {
+        case .stretch where kin != nil: return (cos(heading) <= 0 ? -0.15 : 0.12) * smooth(t / 0.7) * (1 - smooth((t - 2.05) / 0.5))      // side on, so the long body shows
         case .purr: return smooth(t / 2) * 2 * .pi
         case .fall: return smooth(t / 0.8) * 4 * .pi
         default: return 0
@@ -182,19 +191,22 @@ final class Animator {
         let breathe = sin(time * 2.4)
         switch act {
         case .idle, .purr, .meow, .leftPaw, .rightPaw, .bothPaws:
+            if kin != nil { huddle(&p); break }
             p.head.z += breathe * 0.7; p.chest.z += breathe * 0.4
             p.tailUp += sin(time * 1.7) * 0.14; p.tailCurl += sin(time * 1.7 - 0.9) * 0.1; p.tailSide = sin(time * 1.1) * 0.3
         case .walk: walk(&p)
         case .run: run(&p)
         case .sit: sit(&p)
-        case .play: toy.pose(&p, t)
+        case .play: if toy == .wheel { wheel(&p) } else { toy.pose(&p, t) }
         case .loading:
             sit(&p)
+            if kin != nil { nibble(&p); break }
             p.headRoll = sin(time * 2.6) * 0.2; p.head.y = -sin(time * 2.6) * 2.5
         case .sleep:
             if t < 0.45 { sit(&p) } else { loaf(&p) }
         case .wake:
-            if t < 0.12 { loaf(&p) } else if t < 0.65 { bow(&p) }
+            if t < 0.12 { loaf(&p) } else if t < 0.65 { bow(&p); if kin != nil { yawn(&p, smooth((t - 0.12) / 0.2)) } }
+        case .stretch where kin != nil: if t < 2.35 { sprawl(&p) }
         case .stretch: if t < 1.1 { bow(&p); p.tailUp += sin(time * 6) * 0.1 }
         case .drag:
             walk(&p)
@@ -225,7 +237,7 @@ final class Animator {
         case .leftPaw, .rightPaw, .bothPaws:
             let both = act == .bothPaws, hit: Float = 0.07
             if t < hit {                                   // lift the paw
-                let up = V3(25, 0, 32)
+                let up = kin == nil ? V3(25, 0, 32) : V3(28, 0, 20)
                 p.squash = 0.07
                 if both { p.lift = 9; p.fl = up + V3(4, 6, -6); p.fr = up + V3(4, -6, -6); p.chest.z += 6; p.head += V3(0, 0, 5) }
                 else {
@@ -241,6 +253,7 @@ final class Animator {
         case .meow:
             let k = smooth(t / 0.12) * (1 - smooth((t - 0.8) / 0.25))
             p.squash = 0.07 * k; p.headPitch = 0.24 + 0.3 * k; p.head.z += 3 * k; p.mouth = k; p.earBack = 0.35 * k
+            if kin != nil { p.chest.z += 9 * k; p.head.z += 8 * k }      // up from the huddle to speak
         case .purr:
             p.head.y = sin(time * 40) * 0.5; p.hip.y = -sin(time * 40) * 0.5; p.headPitch = 0.22
             let f = phase * 1
@@ -255,6 +268,7 @@ final class Animator {
         case .idle: p.headYaw = max(-0.25, min(0.25, look))
         default: break
         }
+        if kin != nil, act == .idle || act == .sit { p.headYaw += sin(time * 0.9) * 0.22 * (washing == nil ? 1 : 0) }      // always checking for danger
         if act == .idle || act == .walk || act == .run {
             let lean = push * 6, bend = max(-1, min(1, turnRate * 0.09))
             p.chest.x -= lean * 0.4; p.head.x -= lean; p.head.z -= abs(lean) * 0.3; p.hip.z -= max(0, -lean) * 0.6; p.earBack += max(0, push) * 0.5
@@ -269,6 +283,7 @@ final class Animator {
     }
 
     private func walk(_ p: inout Pose) {
+        if kin != nil { scurry(&p, fast: false); return }
         let a: Float = 11, w = phase * 2 * .pi
         p.fl += foot(phase, a, 8); p.hr += foot(phase + 0.08, a, 7); p.fr += foot(phase + 0.5, a, 8); p.hl += foot(phase + 0.58, a, 7)
         let bob = sin(w * 2) * 1.6
@@ -277,6 +292,7 @@ final class Animator {
         p.tailUp = 0.95 + sin(w * 2) * 0.07; p.tailSide = sin(w) * 0.32; p.tailCurl = 0.15; p.tailWave = 0.14; p.squash = sin(w * 2 + 0.5) * 0.022; p.headRoll = sin(w) * 0.045
     }
     private func run(_ p: inout Pose) {
+        if kin != nil { scurry(&p, fast: true); return }
         let w = phase * 2 * .pi, s = sin(w), c = cos(w)
         p.hip = V3(-18 - s * 4, 0, 29 + c * 4); p.chest = V3(12 + s * 4, 0, 30 - c * 3); p.head = V3(27 + s * 3, 0, 50 - c * 2.5)
         p.lift = max(0, s) * 7
@@ -285,6 +301,7 @@ final class Animator {
         p.squash = s * 0.05; p.tailUp = 0.6 + c * 0.2; p.tailCurl = 0.07 + s * 0.05; p.tailWave = 0.16; p.earBack = 0.35; p.hipR = 13.5; p.chestR = 12.5
     }
     private func sit(_ p: inout Pose) {
+        if kin != nil { haunches(&p); return }
         let b = sin(time * 2.1)
         p.hip = V3(-8, 0, 17); p.chest = V3(4, 0, 38 + b * 0.5); p.head = V3(9, 0, 63 + b * 0.8); p.hipR = 18.5 + b * 0.2; p.chestR = 14.5
         p.fl = V3(12, 5, 5); p.fr = V3(12, -5, 5); p.hl = V3(5, 11, 5); p.hr = V3(5, -11, 5)
@@ -292,13 +309,99 @@ final class Animator {
         p.tailSide = 0.85 + sin(time * 0.9) * 0.12; p.tailSideCurl = 0.25 + sin(time * 0.9 - 0.8) * 0.07; p.tailWave = 0
     }
     private func loaf(_ p: inout Pose) {
+        if kin != nil { curl(&p); return }
         let b = sin(time * 1.6)
         p.hip = V3(-12, 0, 15 + b * 0.5); p.chest = V3(6, 0, 14); p.head = V3(17, 3, 20 + b * 0.5); p.hipR = 16 + b * 0.5; p.chestR = 14
         p.fl = V3(14, 7, 5); p.fr = V3(14, -7, 5); p.hl = V3(-6, 11, 5); p.hr = V3(-6, -11, 5)
         p.headPitch = 0.1; p.headRoll = 0.13; p.tailBase = V3(-13, 0, -9); p.tailUp = 0; p.tailCurl = 0; p.tailSide = 1; p.tailSideCurl = 0.42; p.tailWave = 0
     }
     private func bow(_ p: inout Pose) {
+        if kin != nil { reach(&p); return }
         p.hip = V3(-14, 0, 37); p.chest = V3(15, 0, 19); p.head = V3(24, 0, 34); p.headPitch = 0.2
         p.fl = V3(35, 6, 5); p.fr = V3(35, -6, 5); p.tailUp = 1.2; p.tailCurl = 0.1
+    }
+
+    // ---- Rodents
+    // A cat stands tall, gallops and loafs. A rodent keeps low and never holds still: it huddles with its nose going, scurries on
+    // quick little steps with a level back, sits up on its haunches to wash and to eat, and sleeps rolled up. The numbers are in
+    // cat space like all the others; `rodent` in Rig.swift makes them low and round.
+
+    /// Bursts of sniffing: how hard the nose is working now, and the quiver it gives the head.
+    private var sniff: (on: Float, shake: Float) { let on = smooth(sin(time * 1.5) * 1.6 + 0.3); return (on, on * sin(time * 27)) }
+    /// Washing its face: how far one stroke is, from the ears down to the nose. nil between washes.
+    private var washing: Float? { let u = fmod(t, 7.5); return u > 1.3 && u < 4.1 ? frac((u - 1.3) / 0.4) : nil }
+
+    private func huddle(_ p: inout Pose) {
+        let n = sniff
+        p.hip = V3(-13, 0, 31 + sin(time * 3.4) * 0.5); p.hipR = 16.2; p.chest = V3(8, 0, 26); p.head = V3(21, 0, 41 + n.on * 5 + n.shake * 1.8)
+        p.fl = V3(16, 5, 5); p.fr = V3(16, -5, 5); p.hl = V3(-11, 9.5, 5); p.hr = V3(-11, -9.5, 5)
+        p.headPitch = 0.02 + n.on * 0.16 + n.shake * 0.07; p.tailUp = 0.5; p.tailSide = 0.35 + sin(time * 0.8) * 0.15; p.tailSideCurl = 0.12; p.tailCurl = 0.05; p.tailWave = 0.03
+    }
+    private func scurry(_ p: inout Pose, fast: Bool, at step: Float? = nil) {
+        let phase = step ?? self.phase
+        let w = phase * 2 * .pi, a: Float = fast ? 15 : 6.5, up: Float = fast ? 9 : 4, s = sin(w)
+        // Opposite legs together, like a wind-up toy. The back stays level and only the hips swing.
+        p.fl = V3(15, 6, 5) + foot(phase, a, up); p.hr = V3(-14, -8.5, 5) + foot(phase + 0.04, a, up)
+        p.fr = V3(15, -6, 5) + foot(phase + 0.5, a, up); p.hl = V3(-14, 8.5, 5) + foot(phase + 0.54, a, up)
+        let bob = abs(s) * (fast ? 2.4 : 0.8) + (fast ? 3 : 0)
+        p.hip = V3(fast ? -18 : -15, s * 2.2, 29 + bob); p.chest = V3(fast ? 13 : 10, -s * 1.2, 25 + bob); p.head = V3(fast ? 30 : 25, -s * 0.8, (fast ? 35 : 38) + bob)
+        p.hipR = fast ? 14 : 15.4; p.chestR = fast ? 12.8 : 13.5
+        p.headPitch = fast ? 0 : 0.03; p.headRoll = s * 0.03; p.earBack = fast ? 0.5 : 0.1
+        p.tailUp = fast ? 1.4 : 0.8; p.tailCurl = 0.02; p.tailSide = -s * 0.22; p.tailSideCurl = s * 0.05; p.tailWave = 0.12
+    }
+    /// In the running wheel: runs flat out, stops dead, and hangs on while the wheel swings it up and back.
+    private func wheel(_ p: inout Pose) {
+        let w = Plaything.wheel(t), r = Plaything.wheelSize(kin), g = w.swing + 0.1 * w.speed, mid = 6 + 5 * (kin?.length ?? 0) + 4 * (kin?.snout ?? 0)
+        if w.speed > 0 { scurry(&p, fast: true, at: frac(w.run * r / 54)) }
+        else if w.clock < 8 {
+            p.hip = V3(-15, 0, 25); p.chest = V3(11, 0, 23); p.head = V3(26, 0, 36); p.earBack = 0.7; p.headPitch = 0.1; p.tailUp = 1.2; p.tailCurl = 0.03
+            p.fl = V3(22, 9, 5); p.fr = V3(22, -9, 5); p.hl = V3(-19, 10, 5); p.hr = V3(-19, -10, 5)
+        } else { huddle(&p) }
+        for f in [\Pose.fl, \.fr, \.hl, \.hr] as [WritableKeyPath<Pose, V3>] { let x = p[keyPath: f].x - mid; p[keyPath: f].z += r - sqrt(max(0, r * r - x * x)) }      // the floor is round
+        p.tailIn = 1; p.tailSide *= 0.4; p.tailSideCurl = 0; p.tailWave = 0.03      // a long tail goes up inside the wheel, not out through the rungs
+        // The nose reaches further than the tail end, so it stands back a little to be in the middle.
+        // Carried along the rim, turning about the axle. The body turns about its own middle, 23 up, so the rest is a shift.
+        p.rollY = -g; p.slide = (r - 23) * sin(g) - mid * cos(g); p.lift = (r - 23) * (1 - cos(g)) - mid * sin(g)
+    }
+    /// Up on its haunches, hands in front of the chest: looks around, washes, looks around again.
+    private func haunches(_ p: inout Pose) {
+        let n = sniff, tall = washing == nil ? smooth(sin(time * 0.7) * 2) * 6 : 0
+        p.hip = V3(-6, 0, 16); p.hipR = 18.6; p.chest = V3(1, 0, 38 + tall); p.chestR = 13.6; p.head = V3(8, 0, 62 + tall * 1.6 + n.shake * 1.6)
+        p.headPitch = 0.16 + n.shake * 0.06; p.hl = V3(9, 9, 5); p.hr = V3(9, -9, 5); p.fl = V3(21, 4.5, 24 + tall * 0.7); p.fr = V3(21, -4.5, 24 + tall * 0.7)
+        p.tailUp = 0.3; p.tailSide = 0.7 + sin(time * 0.7) * 0.12; p.tailSideCurl = 0.2; p.tailCurl = 0.02; p.tailWave = 0
+        if let c = washing {
+            let k = smooth(c), out = 8.5 - 5 * k, high = 47 - 16 * k
+            p.fl = V3(24 + 3 * k, out, high); p.fr = V3(24 + 3 * k, -out, high)
+            p.head.z -= 3; p.headPitch = -0.02 - 0.22 * sin(k * .pi); p.headRoll = sin(t * 2.2) * 0.12; p.earBack = 0.5
+        }
+    }
+    /// Holds something small and gnaws at it.
+    private func nibble(_ p: inout Pose) {
+        let b = sin(time * 24)
+        p.fl = V3(25, 3.4, 30 + b * 0.8); p.fr = V3(25, -3.4, 30 + b * 0.8); p.chest.z = 37; p.head = V3(8, 0, 59 + b * 1.6); p.headPitch = 0 + b * 0.05; p.headRoll = sin(time * 1.3) * 0.08
+    }
+    private func curl(_ p: inout Pose) {
+        let b = sin(time * 1.9)
+        p.hip = V3(-8, 0, 16 + b * 0.6); p.hipR = 17 + b * 0.5; p.chest = V3(5, 1, 15); p.chestR = 14.5; p.head = V3(15, 5, 15 + b * 0.4)
+        p.fl = V3(13, 6, 5); p.fr = V3(13, -4, 5); p.hl = V3(0, 10, 5); p.hr = V3(0, -10, 5)
+        p.headPitch = -0.22; p.headRoll = 0.22; p.earBack = 0.7; p.tailUp = 0; p.tailCurl = 0; p.tailSide = 1.1; p.tailSideCurl = 0.42; p.tailWave = 0
+    }
+    /// Head thrown back, mouth as wide as it goes, front teeth out.
+    private func yawn(_ p: inout Pose, _ k: Float) {
+        p.mouth = 2.1 * k; p.headPitch += 0.42 * k; p.head += V3(-3, 0, 13) * k; p.chest.z += 5 * k; p.earBack = 0.8 * k; p.headRoll += sin(time * 22) * 0.02 * k
+    }
+    /// The real stretch: belly on the floor, body drawn out long, back feet trailing, and one arm reaching out in front. It yawns halfway.
+    /// The arm is no longer than the one it stands on: the reach comes from the body leaning out behind it.
+    private func sprawl(_ p: inout Pose) {
+        let k = smooth(t / 0.7), arm = smooth((t - 0.25) / 0.5) * (1 - smooth((t - 2.1) / 0.25)), wide = smooth((t - 0.9) / 0.3) * (1 - smooth((t - 1.75) / 0.3)), shiver = sin(time * 30) * 0.5 * arm
+        p.hip = V3(-20 - 20 * k, 0, 17); p.hipR = 14 - 3 * k; p.chest = V3(12, 0, 21); p.chestR = 11.8; p.head = V3(25 - 7 * k, -2 * arm, 47 + 6 * k); p.headYaw = (cos(heading) <= 0 ? 0.22 : -0.15) * arm; p.headRoll = -0.1 * arm; p.headPitch = 0.16
+        p.fr = V3(20, -8, 5); p.fl = V3(20, 7, 5) + V3(18, 13, 15 + shiver) * arm; p.hl = V3(-31 - 23 * k, 8, 5); p.hr = V3(-31 - 23 * k, -8, 5)
+        p.tailUp = 0.3; p.tailCurl = 0.02; p.tailWave = 0.02; p.tailSide = 0.9 * k; p.tailSideCurl = 0.16 * k; p.earBack = 0.3 * k      // the tail curves round, or a long one would leave the picture
+        p.mouth = 2.1 * wide; p.headPitch += 0.34 * wide; p.head += V3(-2, 0, 7) * wide; p.earBack += 0.4 * wide
+    }
+    /// Low and long, for waking up and for being dragged.
+    private func reach(_ p: inout Pose) {
+        p.hip = V3(-17, 0, 26); p.hipR = 13.6; p.chest = V3(14, 0, 22); p.chestR = 12.6; p.head = V3(29, 0, 38); p.headPitch = 0.3
+        p.fl = V3(33, 6, 5); p.fr = V3(33, -6, 5); p.hl = V3(-27, 8, 5); p.hr = V3(-27, -8, 5); p.tailUp = 1.6; p.tailCurl = 0.04
     }
 }

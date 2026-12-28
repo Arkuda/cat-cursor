@@ -154,7 +154,7 @@ final class Overlay: NSObject {
         let k = CGFloat(model.size) / 100
         follower.size = k; follower.allowSleep = model.naps; follower.toy = model.toy
         let wasP = follower.pos
-        follower.step(dt, m)
+        follower.anim.kin = model.current.kin; follower.step(dt, m)
         if script == nil, let c = follower.cue { model.sound(c) }
 
         // Step aside while typing, like the normal pointer does.

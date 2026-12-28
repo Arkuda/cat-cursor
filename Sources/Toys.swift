@@ -3,10 +3,25 @@ import simd
 
 /// What the character plays with when it is left alone.
 enum Plaything: String, CaseIterable, Identifiable {
-    case none, any, yarn, mouse, feather, fish
+    case none, any, yarn, mouse, feather, fish, wheel
     var id: String { rawValue }
     var label: String { L("toy.\(rawValue)") }
     static let real: [Plaything] = [.yarn, .mouse, .feather, .fish]
+    /// The toys to choose from. A rodent has its wheel and no use for a cat's toys, so for it any toy means the wheel.
+    /// Nothing extra is saved: a cat finds its own toy again after a hamster has been here.
+    static func choices(rodent: Bool) -> [Plaything] { rodent ? [.none, .wheel] : allCases.filter { $0 != .wheel } }
+    func suited(rodent: Bool) -> Plaything { self == .none ? .none : rodent ? .wheel : self }
+
+    /// The running wheel after `t` seconds: how far it has turned, how fast the runner goes (0 to 1) and how far up the rim it is
+    /// carried (radians, + is forward). It speeds up, stops dead, and the wheel swings it back and forth before it rests.
+    static func wheel(_ t: Float) -> (run: Float, turn: Float, speed: Float, swing: Float, clock: Float) {
+        let period: Float = 10, u = fmod(t, period), d = max(0, min(u - 5.6, 0.4)), rate: Float = 5
+        let done = u < 2.5 ? u * u / 5 : 1.25 + (min(u, 5.6) - 2.5) + d - d * d / 0.8, run = rate * (floor(t / period) * 4.55 + done)
+        let s = max(0, u - 5.85), swing = -0.45 * exp(-1.5 * s) * sin(4.4 * s)
+        return (run, swing - run, u < 5.6 ? min(1, u / 2.5) : 1 - d / 0.4, swing, u)
+    }
+    /// Inside radius of the wheel: roomy, so that nose and tail end stay clear of the rim, and more so for a long rat.
+    static func wheelSize(_ k: Rodent?) -> Float { 70 + 10 * (k?.length ?? 0) }
     var pick: Plaything { self == .any ? Self.real.randomElement()! : self == .none ? .yarn : self }
 
     /// Where the toy is after `t` seconds of play, in cat space (x forward, y left, z up). The cat's pose follows the same clock.
@@ -88,10 +103,11 @@ enum Plaything: String, CaseIterable, Identifiable {
         p.hip = V3(-11, 0, 18); p.chest = V3(6, 0, 30); p.head = V3(17, 0, 50); p.hipR = 18; p.chestR = 14; p.headPitch = -0.22
         p.fl = V3(19, 7, 5); p.fr = V3(19, -7, 5); p.hl = V3(-1, 11, 5); p.hr = V3(-1, -11, 5)
     }
-    func happy(_ t: Float) -> Bool { switch self { case .mouse: let u = fmod(t, 5.6); return u > 3.2 && u < 4.6; case .fish: let u = fmod(t, 6.4); return u > 2.6 && u < 5.3; default: return false } }
+    func happy(_ t: Float) -> Bool { switch self { case .wheel: let u = fmod(t, 10); return u > 7.8 && u < 9.6; case .mouse: let u = fmod(t, 5.6); return u > 3.2 && u < 4.6; case .fish: let u = fmod(t, 6.4); return u > 2.6 && u < 5.3; default: return false } }
 
     // ---- drawings
     static func draw(_ c: CGContext, _ a: Animator) {
+        if a.toy == .wheel { drawWheel(c, a); return }
         let s = a.toy.spot(a.toyTime), h = a.heading, k = CGFloat(a.toyShow)
         func on(_ v: V3) -> CGPoint { CGPoint(x: 120 + CGFloat(v.x * cos(h) - v.y * sin(h)), y: 58 + CGFloat((v.x * sin(h) + v.y * cos(h)) * 0.42 + v.z * 0.9075)) }
         let p = on(s.p), low = on(V3(s.p.x, s.p.y, 0)), far = max(0.4, 1 - CGFloat(s.p.z) / 90)
@@ -102,6 +118,26 @@ enum Plaything: String, CaseIterable, Identifiable {
                 func at(_ q: CGFloat) -> CGPoint { CGPoint(x: p.x + (top.x - p.x) * q * q, y: p.y + (top.y - p.y) * q) }; c.move(to: at(f)); c.addLine(to: at(g)); c.strokePath() }
         }
         c.saveGState(); c.translateBy(x: p.x, y: p.y); c.scaleBy(x: k * (s.back ? -1 : 1), y: k); c.rotate(by: CGFloat(s.turn) * (cos(h) <= 0 ? -1 : 1)); a.toy.paint(c, CGFloat(a.toyTime)); c.restoreGState()
+    }
+    /// The runner is inside the wheel: all of it is drawn behind, except the near rim, which passes in front (`near`).
+    static func drawWheel(_ c: CGContext, _ a: Animator, near: Bool = false) {
+        let h = a.heading + a.spin, r = wheelSize(a.kin), k = CGFloat(a.toyShow), turn = wheel(a.toyTime).turn, far: Float = cos(h) < 0 ? -13 : 13
+        func on(_ x: Float, _ y: Float, _ z: Float) -> CGPoint { CGPoint(x: 120 + CGFloat(x * cos(h) - y * sin(h)) * k, y: 58 + CGFloat((x * sin(h) + y * cos(h)) * 0.42 + z * 0.9075) * k) }
+        func rim(_ y: Float, _ g: Float, _ q: Float) -> CGPoint { on(q * cos(g), y, r + q * sin(g)) }
+        func ring(_ y: Float) -> CGPath { let p = CGMutablePath(); for i in 0...72 { let v = rim(y, Float(i) / 36 * .pi, r + 2.5); if i == 0 { p.move(to: v) } else { p.addLine(to: v) } }; p.closeSubpath(); return p }
+        func bar(_ l: [(CGPoint, CGPoint)]) -> CGPath { let p = CGMutablePath(); for (u, v) in l { p.move(to: u); p.addLine(to: v) }; return p }
+        func stroke(_ p: CGPath, _ hex: String, _ w: CGFloat) { c.addPath(p); c.setStrokeColor(NSColor(hex: hex).cgColor); c.setLineWidth(w * k); c.strokePath() }
+        let step = 2 * Float.pi / 26, axle = on(0, far * 1.25, r), white = "FAFAF7", rimColour = Look.now.accentHex
+        let stand = bar([(axle, on(-r * 0.62, far * 1.25, -5)), (axle, on(r * 0.62, far * 1.25, -5)), (on(-r * 0.74, far * 1.25, -5), on(r * 0.74, far * 1.25, -5))])
+        let spokes = bar((0..<6).map { (rim(far, 0, 0), rim(far, turn + Float($0) * .pi / 3, r)) }), rungs = bar((0..<26).map { let g = turn + Float($0) * step; return (rim(far, g, r + 1.5), rim(-far, g, r + 1.5)) })
+        c.saveGState(); defer { c.restoreGState() }; c.setLineCap(.round); c.setLineJoin(.round)
+        let grown = a.toyShow > 0.93      // while it pops in or away it is too small to stand around anyone, so the near rim stays behind too
+        if near { if grown { stroke(ring(-far), white, 9); stroke(ring(-far), rimColour, 4.6) }; return }
+        if !grown { stroke(ring(-far), white, 9); stroke(ring(-far), rimColour, 4.6) }
+        c.setFillColor(NSColor(white: 0, alpha: 0.13 * k).cgColor); let low = on(0, 0, -4), w = CGFloat(r) * 1.7 * k; c.fillEllipse(in: CGRect(x: low.x - w / 2 + 4, y: low.y - 7 * k, width: w, height: 13 * k))
+        for p in [stand, ring(far), rungs, spokes] { stroke(p, white, p === stand || p === spokes || p === rungs ? 6 : 9) }
+        stroke(stand, "8A6A5A", 3); stroke(spokes, "D9C7AE", 2); stroke(ring(far), rimColour, 4.6); stroke(rungs, "E9DAC3", 2.8)
+        c.setFillColor(NSColor(hex: rimColour).cgColor); c.fillEllipse(in: CGRect(x: axle.x - 4.5 * k, y: axle.y - 4.5 * k, width: 9 * k, height: 9 * k))
     }
     /// One toy around (0, 0), about 26 units wide.
     func paint(_ c: CGContext, _ t: CGFloat) {
@@ -126,6 +162,10 @@ enum Plaything: String, CaseIterable, Identifiable {
             edge(l + [oval(0, 0, 2.8, 2.8)]); for (p, k) in zip(l, ["37A6A0", "F0A33A", "E0567A"]) { fill(p, k) }
             for g in [-0.62 - f, 0.62 + f, 0] { line(path { $0.move(to: pt(0, 0)); $0.addLine(to: pt(sin(g) * 11, -cos(g) * 11)) }, "FFFFFF", 0.9, 0.7) }
             fill(oval(0, 0, 2.8, 2.8), "7A4B2E")
+        case .wheel:
+            let rim = oval(0, 1.5, 12, 12), stand = path { $0.move(to: pt(-8, -14)); $0.addLine(to: pt(0, 1.5)); $0.addLine(to: pt(8, -14)); $0.move(to: pt(-10, -14)); $0.addLine(to: pt(10, -14)) }
+            edge([stand, rim]); line(stand, "8A6A5A", 2.2)
+            line(path { p in for i in 0..<6 { let g = t + CGFloat(i) * .pi / 3; p.move(to: pt(0, 1.5)); p.addLine(to: pt(cos(g) * 11, 1.5 + sin(g) * 11)) } }, "D9C7AE", 1.4); line(rim, Look.now.accentHex, 3); fill(oval(0, 1.5, 2.6, 2.6), Look.now.accentHex)
         case .fish:
             let w = sin(t * 13) * 2, fin = path { $0.move(to: pt(-8, 0)); $0.addLine(to: pt(-16.5, 6.5 + w)); $0.addQuadCurve(to: pt(-16.5, -6.5 + w), control: pt(-12.5, w)); $0.closeSubpath() }
             let body = path { $0.move(to: pt(14, 0)); $0.addCurve(to: pt(-10, 0), control1: pt(8, 10.5), control2: pt(-4, 9)); $0.addCurve(to: pt(14, 0), control1: pt(-4, -9), control2: pt(8, -10.5)); $0.closeSubpath() }
