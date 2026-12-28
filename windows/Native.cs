@@ -29,6 +29,8 @@ static class Native
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
     [DllImport("user32.dll")] public static extern bool PeekMessage(out MSG m, IntPtr h, uint a, uint b, uint remove);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern void DisableProcessWindowsGhosting();
     [DllImport("user32.dll")] public static extern bool TranslateMessage(ref MSG m);
     [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref MSG m);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);

@@ -92,6 +92,7 @@ sealed class Overlay
 
                 if (slow > 0.2)     // things that only need checking a few times a second
                 {
+                    Native.PostMessage(win.Handle, 0, IntPtr.Zero, IntPtr.Zero);     // an empty message: without any for 5 s, as when the mouse rests, Windows takes us for hung
                     slow = 0; swapped = Native.GetSystemMetrics(23) != 0;
                     double s2 = Native.Scale(at); if (s2 != S) { follower.jump(new P2(follower.pos.x * S / s2, follower.pos.y * S / s2)); S = s2; }     // moved to a screen with another zoom level
                     var v = SystemVolume.Read(); if (v is float a && volume is float b && Math.Abs(a - b) > 0.004f) said = a; volume = v;

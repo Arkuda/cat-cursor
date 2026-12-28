@@ -48,6 +48,7 @@ static class Program
             AppDomain.CurrentDomain.UnhandledException += (o, e) => SystemPointer.Restore(true);
             AppDomain.CurrentDomain.ProcessExit += (o, e) => SystemPointer.Restore();
             Process.Start(new ProcessStartInfo(Exe, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
+            Native.DisableProcessWindowsGhosting();     // if the cat is ever held up, as it can be while starting, it should just pause: the copy Windows shows instead is on a black box
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
             var model = new Model(); var overlay = new Overlay(model); tray = new Tray(model, overlay, app);
