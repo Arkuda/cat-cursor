@@ -75,6 +75,7 @@ sealed class Overlay
     void Loop()
     {
         Native.timeBeginPeriod(1);
+        if (model.Current.animal != Animal.picture) _ = Renderer.Shared;     // takes seconds the first time: before there is a window that would not answer meanwhile
         using (var win = new Layer(false)) using (var ears = new Ears())
         {
             yarn = new Yarn(); follower = new Follower();
@@ -84,6 +85,7 @@ sealed class Overlay
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (!stop)
             {
+                Native.MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 0, 0x4FF, 4);     // does not wait. PeekMessage alone is not enough: with no messages for 5 s, Windows takes us for hung and puts a copy of the cat on a black box
                 while (Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1)) { Native.TranslateMessage(ref msg); Native.DispatchMessage(ref msg); }
                 while (todo.TryDequeue(out var job)) job();
                 double now = clock.Elapsed.TotalSeconds, dt = Math.Max(0.001, Math.Min(0.05, now - before)); before = now; slow += dt; raise += dt;
@@ -92,7 +94,6 @@ sealed class Overlay
 
                 if (slow > 0.2)     // things that only need checking a few times a second
                 {
-                    Native.PostMessage(win.Handle, 0, IntPtr.Zero, IntPtr.Zero);     // an empty message: without any for 5 s, as when the mouse rests, Windows takes us for hung
                     slow = 0; swapped = Native.GetSystemMetrics(23) != 0;
                     double s2 = Native.Scale(at); if (s2 != S) { follower.jump(new P2(follower.pos.x * S / s2, follower.pos.y * S / s2)); S = s2; }     // moved to a screen with another zoom level
                     var v = SystemVolume.Read(); if (v is float a && volume is float b && Math.Abs(a - b) > 0.004f) said = a; volume = v;
