@@ -96,7 +96,7 @@ func buildRig(_ cat: Pose, style s: Style, heading: Float, eyes: EyeMode, spinne
 
     if ham {      // full cheeks, which a pointed snout takes away
         let n = rod.snout, c = 1 - 0.4 * n
-        for y in [Float(1), -1] { add(H(4, y * 7 * c, -7), 11.5 * c * hs, H(1, y * 10.5 * c, -6.5), 11 * c * hs, .cheek, k: 6, up: U) }
+        for (y, full) in [(Float(1), pose.cheekL), (-1, pose.cheekR)] { add(H(4, y * 7 * c, -7), 11.5 * c * hs, H(1 + 3 * full, y * (10.5 * c + 6 * full), -6.5 - 4 * full), (11 * c + 1.5 * full) * hs, .cheek, k: 6 - 3 * full, up: U) }      // full: a nut in the pouch
         if n > 0.01 { add(H(4, 0, -5), 13 * hs, H(4 + 24 * n, 0, -7), (13 - 9.2 * n) * hs, .muzzle, k: 6, up: U) }
     }
 
@@ -222,7 +222,7 @@ func buildRig(_ cat: Pose, style s: Style, heading: Float, eyes: EyeMode, spinne
     out.u.line = SIMD4(lum < 0.25 ? l3 + (V3(repeating: 1) - l3) * 0.26 : l3 * 0.72, 1)
     out.u.p1 = SIMD4(Float(s.pattern.rawValue), 3.4 * s.outlineWidth, eyes.rawValue, pose.eyeOpen)
     out.u.p2 = SIMD4(pose.mouth, spinner, s.nose ? 1 : 0, s.eyeSize)
-    out.u.p3 = SIMD4(0.17 * shadow, s.pupilSize, Float(Animal.allCases.firstIndex(of: s.animal)!), ham && s.barePaws ? 2 : 0)
+    out.u.p3 = SIMD4(0.17 * shadow * (ham ? 1 - smooth((pose.lift - 6) / 18) : 1), s.pupilSize, Float(Animal.allCases.firstIndex(of: s.animal)!), ham && s.barePaws ? 2 : 0)
     out.u.view.z = Float(out.prims.count); out.u.view.w = time
     out.head = V2(hc.x, hc.y)
     let top: Float = ham ? 26 : 38, e1 = flat(H(-4, 13, top)), e2 = flat(H(-4, -13, top))

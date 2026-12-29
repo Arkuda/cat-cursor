@@ -41,21 +41,21 @@ struct Pose {
     var tailUp: Float = 0.98, tailCurl: Float = 0.135, tailSide: Float = 0, tailSideCurl: Float = 0
     var rollX: Float = 0, rollY: Float = 0, lift: Float = 0, hipR: Float = 14.5
     var chestR: Float = 13.5, eyeOpen: Float = 1, mouth: Float = 0, tuck: Float = 0
-    var squash: Float = 0, tailWave: Float = 0.1, slide: Float = 0, tailIn: Float = 0      // squash > 0 is tall and thin, < 0 is short and wide
+    var squash: Float = 0, tailWave: Float = 0.1, slide: Float = 0, tailIn: Float = 0, cheekL: Float = 0, cheekR: Float = 0      // squash > 0 is tall and thin, < 0 is short and wide
 
     /// How fast each joint follows its target, and how much it swings past (1 = not at all). Loose parts swing most.
     static let speed: Pose = {
         var p = Pose(); let feet = V3(repeating: 1.5), one = V3(repeating: 1)
         p.hip = one; p.chest = one; p.head = one * 0.82; p.fl = feet; p.fr = feet; p.hl = feet; p.hr = feet; p.tailBase = one
         p.headYaw = 0.8; p.headPitch = 0.8; p.headRoll = 0.7; p.earBack = 0.95; p.tailUp = 0.55; p.tailCurl = 0.42; p.tailSide = 0.5; p.tailSideCurl = 0.4
-        p.rollX = 0.8; p.rollY = 0.8; p.lift = 1; p.hipR = 1; p.chestR = 1; p.eyeOpen = 2; p.mouth = 1.4; p.tuck = 1.2; p.squash = 0.9; p.tailWave = 0.6; p.slide = 1; p.tailIn = 0.7
+        p.rollX = 0.8; p.rollY = 0.8; p.lift = 1; p.hipR = 1; p.chestR = 1; p.eyeOpen = 2; p.mouth = 1.4; p.tuck = 1.2; p.squash = 0.9; p.tailWave = 0.6; p.slide = 1; p.tailIn = 0.7; p.cheekL = 0.9; p.cheekR = 0.9
         return p
     }()
     static let calm: Pose = {
         var p = Pose(); let feet = V3(repeating: 1), body = V3(repeating: 0.68)
         p.hip = body; p.chest = body; p.head = V3(repeating: 0.55); p.fl = feet; p.fr = feet; p.hl = feet; p.hr = feet; p.tailBase = V3(repeating: 1)
         p.headYaw = 0.6; p.headPitch = 0.5; p.headRoll = 0.5; p.earBack = 0.35; p.tailUp = 0.75; p.tailCurl = 0.7; p.tailSide = 0.5; p.tailSideCurl = 0.55
-        p.rollX = 0.8; p.rollY = 1; p.lift = 0.8; p.hipR = 0.6; p.chestR = 0.6; p.eyeOpen = 1; p.mouth = 0.7; p.tuck = 1; p.squash = 0.34; p.tailWave = 1; p.slide = 0.8; p.tailIn = 1
+        p.rollX = 0.8; p.rollY = 1; p.lift = 0.8; p.hipR = 0.6; p.chestR = 0.6; p.eyeOpen = 1; p.mouth = 0.7; p.tuck = 1; p.squash = 0.34; p.tailWave = 1; p.slide = 0.8; p.tailIn = 1; p.cheekL = 0.4; p.cheekR = 0.4
         return p
     }()
 
@@ -96,6 +96,14 @@ final class Animator {
     var toys = Plaything.yarn        // what it may play with
     var kin: Rodent?                 // set for hamsters, rats and mice, which move in their own way (see "Rodents" below)
     private(set) var toy = Plaything.yarn, toyTime: Float = 0, toyShow: Float = 0      // the toy in use; it pops in, and shrinks away when play stops
+    /// The wheel takes a rodent over the top once in ten times: rare enough to stay funny. (Only the tests change it.)
+    static var flipEvery = 10
+    private(set) var flips = false
+    var aloft: Bool { act == .play && toy == .wheel && flips && t > 5.6 && t < 8 }      // not the moment to fall asleep
+    /// A rodent makes its bed first. `nap` is how long it has really been asleep, below 0 while it still digs.
+    static let digs: Float = 3
+    var nap: Float { act != .sleep ? -1 : kin == nil ? t : t - Self.digs }
+    private(set) var bedTime: Float = 0, bedShow: Float = 0      // the bedding it has heaped up, which goes when it gets up
 
     /// A rodent takes its time over a stretch.
     private var duration: Float? { kin != nil && act == .stretch ? 2.6 : act.duration }
@@ -114,15 +122,15 @@ final class Animator {
         default: break
         }
         act = a; t = 0
-        if a == .play { toy = kin == nil ? toys.pick : .wheel }
+        if a == .play { toy = kin == nil ? toys.pick : toy == .wheel ? .walnut : .wheel; flips = toy == .wheel && Int.random(in: 0..<Self.flipEvery) == 0 }      // a rodent's two pastimes take turns
         if a == .roll { rollAngle = 0 }
     }
     func snap() { pose = target(); motion = Pose.still }
-    func seek(_ x: Float) { t = x; toyTime = x; toyShow = act == .play ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; wind = act == .run ? 1 : act == .walk ? 0.45 : 0; snap() }
+    func seek(_ x: Float) { t = x; toyTime = x; toyShow = act == .play ? 1 : 0; bedTime = x; bedShow = act == .sleep && kin != nil ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; wind = act == .run ? 1 : act == .walk ? 0.45 : 0; snap() }
 
     func step(_ dt: Float) {
         time += dt
-        if act == .play, (toy == .wheel) != (kin != nil) { play(.play, restart: true) }      // changed into another animal while playing
+        if act == .play, toy.rodents != (kin != nil) { play(.play, restart: true) }      // changed into another animal while playing
         wind += ((act == .run ? 1 : act == .walk || act == .drag ? 0.45 : act == .fall ? 0.7 : 0) - wind) * (1 - exp(-7 * dt))
         let d = duration
         // While the button is held, freeze the tap at the moment of contact.
@@ -130,6 +138,7 @@ final class Animator {
         if let d, t > d { t = d }
         if act == .play { toyTime = t }
         toyShow += ((act == .play ? 1 : 0) - toyShow) * (1 - exp(-(act == .play ? 9 : 16) * dt))
+        if act == .sleep, kin != nil { bedTime = t; bedShow = 1 } else { bedShow *= exp(-9 * dt) }
         phase = frac(phase + gait * (kin == nil ? 1 : act == .run ? 1.7 : act == .walk ? 1.9 : 1) * dt)      // short legs take more steps
         if act == .roll { rollAngle += rollSpeed * dt }
         if time > blinkAt + 0.16 { blinkAt = time + .random(in: 1.8...4.5) }
@@ -139,13 +148,15 @@ final class Animator {
         case .leftPaw, .rightPaw, .bothPaws: rate = 46
         case .walk where kin != nil, .run where kin != nil, .play where toy == .wheel: rate = 52
         case .walk, .run, .drag, .roll: rate = 34
+        case .sleep where kin != nil && nap < 0: rate = 40
         case .sleep, .sit, .loading: rate = 11
         case .play: rate = 24
         default: rate = 19
         }
         // Whole-body rotations wrap, so unwind them before blending back.
-        if act != .roll, abs(pose.rollY) > .pi { pose.rollY = wrapAngle(pose.rollY); motion.rollY = 0 }
-        let goal = target()
+        let wheeling = act == .play && toy == .wheel      // the wheel may take it right round, without a stop at the top
+        if act != .roll, abs(pose.rollY) > .pi { pose.rollY = wrapAngle(pose.rollY); if !wheeling { motion.rollY = 0 } }
+        var goal = target(); if wheeling { goal.rollY = pose.rollY + wrapAngle(goal.rollY - pose.rollY) }
         let keepRoll = act == .roll
         Pose.spring(&pose, &motion, goal, rate, min(dt, 0.05))
         if keepRoll { pose.rollY = goal.rollY; motion.rollY = 0 }
@@ -156,10 +167,11 @@ final class Animator {
 
     var eyes: EyeMode {
         switch act {
-        case .sleep: return t > 0.8 ? .closed : .open
+        case .sleep: return nap > 0.8 ? .closed : .open
         case .purr, .meow: return .happy
         case .sit where kin != nil && washing != nil: return .closed
-        case .play: return toy.happy(t) ? .happy : .open
+        case .play where flips && t > 5.6 && t < 9.95: return t > 7.7 && t < 9.4 ? .dizzy : .open
+        case .play: return toy.happy(t, pouches: kin?.pouches ?? true) ? .happy : .open
         case .fall: return .dizzy
         case .wake: return t < 0.55 ? .closed : .open
         case .stretch where kin != nil: return t > 1.0 && t < 2.0 ? .closed : .open
@@ -168,10 +180,11 @@ final class Animator {
         }
     }
     /// Extra turn on top of the heading (spinning, turning while purring).
-    var spin: Float { turned + (toy == .wheel ? wrapAngle((cos(heading) <= 0 ? -2.85 : -0.3) - heading) * toyShow : 0) }      // a wheel is seen from the side
+    var spin: Float { turned + (toy == .wheel ? wrapAngle((cos(heading) <= 0 ? -2.85 : -0.3) - heading) * toyShow : toy == .walnut ? wrapAngle((cos(heading) <= 0 ? -1.68 : -1.46) - heading) * toyShow : 0) }      // a wheel is seen from the side, full cheeks from the front
     private var turned: Float {
         switch act {
         case .stretch where kin != nil: return (cos(heading) <= 0 ? -0.15 : 0.12) * smooth(t / 0.7) * (1 - smooth((t - 2.05) / 0.5))      // side on, so the long body shows
+        case .sleep where kin != nil: return max(-0.9, min(0.9, wrapAngle(-.pi / 2 - heading))) * (smooth((t - 1.1) / 0.5) - smooth((t - 2.5) / 0.6))      // digs on two sides
         case .purr: return smooth(t / 2) * 2 * .pi
         case .fall: return smooth(t / 0.8) * 4 * .pi
         default: return 0
@@ -197,13 +210,13 @@ final class Animator {
         case .walk: walk(&p)
         case .run: run(&p)
         case .sit: sit(&p)
-        case .play: if toy == .wheel { wheel(&p) } else { toy.pose(&p, t) }
+        case .play: if toy == .wheel { wheel(&p) } else if toy == .walnut { munch(&p) } else { toy.pose(&p, t) }
         case .loading:
             sit(&p)
             if kin != nil { nibble(&p); break }
             p.headRoll = sin(time * 2.6) * 0.2; p.head.y = -sin(time * 2.6) * 2.5
         case .sleep:
-            if t < 0.45 { sit(&p) } else { loaf(&p) }
+            if kin != nil { if nap < 0 { dig(&p) } else { curl(&p) } } else if t < 0.45 { sit(&p) } else { loaf(&p) }
         case .wake:
             if t < 0.12 { loaf(&p) } else if t < 0.65 { bow(&p); if kin != nil { yawn(&p, smooth((t - 0.12) / 0.2)) } }
         case .stretch where kin != nil: if t < 2.35 { sprawl(&p) }
@@ -351,17 +364,35 @@ final class Animator {
     }
     /// In the running wheel: runs flat out, stops dead, and hangs on while the wheel swings it up and back.
     private func wheel(_ p: inout Pose) {
-        let w = Plaything.wheel(t), r = Plaything.wheelSize(kin), g = w.swing + 0.1 * w.speed, mid = 6 + 5 * (kin?.length ?? 0) + 4 * (kin?.snout ?? 0)
+        let w = Plaything.wheel(t, flip: flips), over = flips && t < 10 && w.clock > 5.6, r = Plaything.wheelSize(kin), g = w.swing + 0.1 * w.speed, mid = 6 + 5 * (kin?.length ?? 0) + 4 * (kin?.snout ?? 0)
         if w.speed > 0 { scurry(&p, fast: true, at: frac(w.run * r / 54)) }
         else if w.clock < 8 {
             p.hip = V3(-15, 0, 25); p.chest = V3(11, 0, 23); p.head = V3(26, 0, 36); p.earBack = 0.7; p.headPitch = 0.1; p.tailUp = 1.2; p.tailCurl = 0.03
             p.fl = V3(22, 9, 5); p.fr = V3(22, -9, 5); p.hl = V3(-19, 10, 5); p.hr = V3(-19, -10, 5)
-        } else { huddle(&p) }
+            if over {      // eek
+                let k = smooth((t - 5.7) / 0.3) * (1 - smooth((t - 7.1) / 0.4)); p.mouth = 0.9 * k; p.headPitch += 0.15 * k
+                if t > 7.7 { huddle(&p); reel(&p) }
+            }
+        } else { huddle(&p); if over { reel(&p) } }
         for f in [\Pose.fl, \.fr, \.hl, \.hr] as [WritableKeyPath<Pose, V3>] { let x = p[keyPath: f].x - mid; p[keyPath: f].z += r - sqrt(max(0, r * r - x * x)) }      // the floor is round
         p.tailIn = 1; p.tailSide *= 0.4; p.tailSideCurl = 0; p.tailWave = 0.03      // a long tail goes up inside the wheel, not out through the rungs
         // The nose reaches further than the tail end, so it stands back a little to be in the middle.
         // Carried along the rim, turning about the axle. The body turns about its own middle, 23 up, so the rest is a shift.
         p.rollY = -g; p.slide = (r - 23) * sin(g) - mid * cos(g); p.lift = (r - 23) * (1 - cos(g)) - mid * sin(g)
+    }
+    /// Dizzy: the head goes round and the back end goes the other way, less and less. Then it shakes it off.
+    private func reel(_ p: inout Pose) {
+        let k = smooth((t - 7.7) / 0.3) * (1 - 0.6 * smooth((t - 8) / 1.4)) * (1 - smooth((t - 9.3) / 0.2)), g = (t - 7.7) * 7, off = smooth((t - 9.4) / 0.1) * (1 - smooth((t - 9.8) / 0.15))
+        p.head += V3(3 * cos(g), 7 * sin(g), 2 * cos(g)) * k; p.chest.y += 3 * sin(g) * k; p.hip.y -= 3 * sin(g) * k; p.headRoll += 0.35 * sin(g + 0.6) * k; p.headPitch -= 0.1 * k; p.earBack = max(p.earBack, 0.7 * k)
+        p.headRoll += sin(t * 48) * 0.3 * off; p.headYaw += cos(t * 48) * 0.2 * off
+    }
+    /// Making the bed: nose down, bottom up, both hands raking the bedding under the belly in turns. Then a little round, and again.
+    private func dig(_ p: inout Pose) {
+        let on = smooth((t - 0.2) / 0.15) * (1 - smooth((t - 1.1) / 0.15)) + smooth((t - 1.55) / 0.15) * (1 - smooth((t - 2.45) / 0.15)), w = t * 5.5, b = sin(w * 4 * .pi)
+        huddle(&p); let step = foot(t * 3, 4, 3) * (1 - on), other = foot(t * 3 + 0.5, 4, 3) * (1 - on)
+        p.hip += V3(-1, sin(w * 2 * .pi) * 1.6, 5) * on; p.chest += V3(3, 0, -5 + b * 0.8) * on; p.head += V3(4, 0, -15 + b * 1.6) * on; p.head.z -= 6 * (1 - on); p.headPitch = -0.12 - 0.2 * on; p.earBack = 0.3 * on
+        p.fl += step + (V3(9, 0, 0) + foot(w, 10, 11)) * on; p.fr += other + (V3(9, 0, 0) + foot(w + 0.5, 10, 11)) * on; p.hl += other + V3(-3, 1, 0) * on; p.hr += step + V3(-3, -1, 0) * on
+        p.tailUp = 0.5; p.tailWave = 0.06
     }
     /// Up on its haunches, hands in front of the chest: looks around, washes, looks around again.
     private func haunches(_ p: inout Pose) {
@@ -379,6 +410,27 @@ final class Animator {
     private func nibble(_ p: inout Pose) {
         let b = sin(time * 24)
         p.fl = V3(25, 3.4, 30 + b * 0.8); p.fr = V3(25, -3.4, 30 + b * 0.8); p.chest.z = 37; p.head = V3(8, 0, 59 + b * 1.6); p.headPitch = 0 + b * 0.05; p.headRoll = sin(time * 1.3) * 0.08
+    }
+    /// The walnut: sniffs at it, sits up with it, gnaws, stuffs it into a cheek and pats the bulge. A rat eats it up instead.
+    private func munch(_ p: inout Pose) {
+        let pouches = kin?.pouches ?? true, n = Plaything.walnut(t, pouches: pouches), u = n.u ?? 9, out = 7 * (kin?.snout ?? 0), b = sin(time * 24)
+        p.cheekL = n.left; p.cheekR = n.right
+        if u < 1.4 {                                        // nose to the nut, then both paws on it
+            let k = smooth((u - 0.75) / 0.3); huddle(&p)
+            p.head += V3(3, 0, -4) * k; p.headPitch -= 0.2; if k > 0 { p.fl = V3(16 + 17 * k, 5 + 2 * k, 5 + 3 * k); p.fr = V3(16 + 17 * k, -5 - 2 * k, 5 + 3 * k) }
+            return
+        }
+        p.hip = V3(-6, 0, 16); p.hipR = 18.6; p.chest = V3(1, 0, 37); p.chestR = 13.6; p.head = V3(8, 0, 60); p.headPitch = 0.1; p.hl = V3(9, 9, 5); p.hr = V3(9, -9, 5)
+        let grip = 9 - 6 * (1 - n.size); p.fl = V3(23 + out, grip, 23); p.fr = V3(23 + out, -grip, 23); p.tailUp = 0.3; p.tailSide = 0.7 + sin(time * 0.7) * 0.12; p.tailSideCurl = 0.2; p.tailCurl = 0.02; p.tailWave = 0
+        if n.gnaw { p.head.z += b * 1.6 - 1.5; p.headPitch = -0.04 + b * 0.05; p.fl.z += 2 + b * 0.8; p.fr.z += 2 + b * 0.8 }
+        else if pouches, u > 4.65, u < 5.3 {                         // in it goes
+            let k = n.stuffed; p.mouth = 1.6 * smooth((u - 4.6) / 0.15) * (1 - smooth((u - 5.05) / 0.2)); p.head.z += 2; p.headPitch = 0.2; p.fl += V3(1, -4.5 * k, 6 * k); p.fr += V3(1, 4.5 * k, 6 * k)
+        } else if !pouches, u > 9.4, n.u != nil {              // the last bit
+            let k = n.stuffed; p.mouth = 0.7 * sin(k * .pi); p.headPitch = 0.12; p.fl += V3(1, -4 * k, 5 * k); p.fr += V3(1, 4 * k, 5 * k)
+        } else if n.u == nil {
+            p.fl = V3(20 + out, 5, 22); p.fr = V3(20 + out, -5, 22); p.headRoll = sin(time * 3) * 0.1; p.headPitch = 0.16
+            if n.chew { p.head.z += sin(time * 15) * 1.1; p.headRoll *= 0.4 }
+        }
     }
     private func curl(_ p: inout Pose) {
         let b = sin(time * 1.9)

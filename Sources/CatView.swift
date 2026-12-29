@@ -39,7 +39,7 @@ final class CatView: NSView {
         metal.isHidden = pic; sticker.isHidden = !pic; stickerShadow.isHidden = !pic
         if pic { drawSticker(a, s) } else { Renderer.shared.draw(f, in: metal) }
         let wheel = a.toy == .wheel && a.toyShow > 0.02
-        if wheel || nearShown { near.paint = wheel ? { Plaything.drawWheel($0, a, near: true) } : nil; near.setNeedsDisplay(); near.displayIfNeeded(); nearShown = wheel }
+        if wheel || nearShown { near.paint = wheel ? { Effects.inFront($0, a, f, s) } : nil; near.setNeedsDisplay(); near.displayIfNeeded(); nearShown = wheel }
         let want = Effects.active(a) || (bones && !pic)
         if want { fx.paint = { Effects.draw($0, a, f, s, bones: bones && !pic) }; fx.setNeedsDisplay(); fx.displayIfNeeded() }
         else if fxShown { fx.paint = nil; fx.setNeedsDisplay(); fx.displayIfNeeded() }

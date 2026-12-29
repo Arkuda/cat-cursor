@@ -39,7 +39,7 @@ It also has a ball of yarn you can throw around the screen (in the same menu).
 
 ![Batting yarn, stalking a wind-up mouse, swatting a feather, hugging a plush fish](docs/toys.png)
 
-Leave the mouse alone for a few seconds and your cat starts to play. Pick its toy in the **Cursor** tab: a ball of yarn, a wind-up mouse, a feather, a plush fish, a surprise, or nothing. A hamster or rat gets a running wheel instead.
+Leave the mouse alone for a few seconds and your cat starts to play. Pick its toy in the **Cursor** tab: a ball of yarn, a wind-up mouse, a feather, a plush fish, a surprise, or nothing. A hamster or rat gets a running wheel and walnuts instead.
 
 ## 12 characters
 

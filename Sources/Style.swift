@@ -33,7 +33,11 @@ enum Accessory: String, Codable, CaseIterable, Identifiable {
 }
 
 /// What tells one pet rodent from another, all from 0 to 1. All zero is a hamster; long, pointed and with a tail is a rat.
-struct Rodent: Codable, Equatable { var length: Float = 0, snout: Float = 0, tail: Float = 0 }
+struct Rodent: Codable, Equatable {
+    var length: Float = 0, snout: Float = 0, tail: Float = 0
+    /// Hamsters carry food in their cheeks. Rats and mice, the ones with a long tail, can't.
+    var pouches: Bool { tail < 0.2 }
+}
 
 /// Everything that makes one character look different from another. Colours are "RRGGBB".
 struct Style: Codable, Identifiable, Equatable {
