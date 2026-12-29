@@ -45,7 +45,7 @@ Leave the mouse alone for a few seconds and your cat starts to play. Pick its to
 
 ![The built-in characters](docs/characters.png)
 
-## 6 pet rodents (Mac only for now)
+## 6 pet rodents
 
 Syrian, Djungarian, Pudding, Roborovski and Piebald Syrian hamsters, and a fancy rat. They share one model: change its body length, snout, ears, tail and pattern to make your own.
 
