@@ -196,7 +196,9 @@ sealed class Studio : Window
         if (act.Duration() != null && anim.finished) Play(Act.idle);
         double z = 436 / 240.0 * VisualTreeHelper.GetDpi(this).DpiScaleX; int w = (int)(240 * z), h = (int)(220 * z);
         if (canvas == null || canvas.w != w) { canvas?.Dispose(); canvas = new Surface(w, h); frame = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null); stage.Source = frame; }
-        Still.Live(canvas, anim, model.Current, (float)z, 0, 0, bones);
+        // The running wheel (twice its radius high) is taller than this stage, so the view steps back while it is there, with the floor in the same place.
+        float back = anim.toy == Plaything.wheel ? M.mix(1, 126 / (2 * Toys.WheelSize(anim.kin)), anim.toyShow) : 1;
+        Still.Live(canvas, anim, model.Current, (float)z * back, 120 - 120 / back, 58 - 58 / back, bones);
         Native.GdiFlush(); frame.WritePixels(new Int32Rect(0, 0, w, h), canvas.bits, w * h * 4, w * 4);
     }
 
