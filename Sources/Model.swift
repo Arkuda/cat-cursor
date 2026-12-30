@@ -14,9 +14,11 @@ final class Model: ObservableObject {
     @Published var hidePointer: Bool { didSet { d.set(hidePointer, forKey: "hidePointer") } }
     @Published var showDot: Bool { didSet { d.set(showDot, forKey: "showDot") } }
     @Published var hideTyping: Bool { didSet { d.set(hideTyping, forKey: "hideTyping") } }
+    @Published var hideInScreenshots: Bool { didSet { d.set(hideInScreenshots, forKey: "hideInScreenshots") } }
     @Published var naps: Bool { didSet { d.set(naps, forKey: "naps") } }
     @Published var sounds: Bool { didSet { d.set(sounds, forKey: "sounds") } }
     @Published var soundVolume: Double { didSet { d.set(soundVolume, forKey: "soundVolume") } }
+    @Published var mutedSounds: Set<SoundKind> { didSet { d.set(mutedSounds.map(\.rawValue), forKey: "mutedSounds") } }
     @Published var language: String { didSet { d.set(language, forKey: "language"); Lang.use(language); onLanguage?() } }     // "" follows the computer
     @Published var look: Look { didSet { d.set(look.rawValue, forKey: "look"); Look.now = look; onLook?() } }
     @Published var toy: Plaything { didSet { d.set(toy.rawValue, forKey: "toy") } }      // what it plays with when left alone
@@ -25,11 +27,12 @@ final class Model: ObservableObject {
     private var saving: DispatchWorkItem?
 
     init() {
-        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "hidePointer": true, "showDot": true, "hideTyping": true, "naps": true, "sounds": true, "soundVolume": 0.5])
+        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "hidePointer": true, "showDot": true, "hideTyping": true, "hideInScreenshots": false, "naps": true, "sounds": true, "soundVolume": 0.5])
         selected = d.string(forKey: "selected") ?? "midnight"; enabled = d.bool(forKey: "enabled")
         size = d.double(forKey: "size"); opacity = d.double(forKey: "opacity")
-        hidePointer = d.bool(forKey: "hidePointer"); showDot = d.bool(forKey: "showDot"); hideTyping = d.bool(forKey: "hideTyping"); naps = d.bool(forKey: "naps")
+        hidePointer = d.bool(forKey: "hidePointer"); showDot = d.bool(forKey: "showDot"); hideTyping = d.bool(forKey: "hideTyping"); hideInScreenshots = d.bool(forKey: "hideInScreenshots"); naps = d.bool(forKey: "naps")
         sounds = d.bool(forKey: "sounds"); soundVolume = d.double(forKey: "soundVolume")
+        mutedSounds = Set((d.stringArray(forKey: "mutedSounds") ?? []).compactMap(SoundKind.init(rawValue:)))
         look = Look(rawValue: d.string(forKey: "look") ?? "") ?? .yarn; toy = Plaything(rawValue: d.string(forKey: "toy") ?? "") ?? .yarn
         language = d.string(forKey: "language") ?? ""; Lang.use(language); Look.now = look
         if let x = try? Data(contentsOf: file) {
@@ -88,7 +91,13 @@ final class Model: ObservableObject {
             do { if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch { loginError = error.localizedDescription }
         }
     }
-    func sound(_ a: Act) { if sounds { Sounds.shared.play(a, current.animal, volume: soundVolume) } }
+    func sound(_ a: Act) {
+        guard sounds, let n = Sounds.name(a, current.animal) else { return }
+        if let k = SoundKind.of(n), mutedSounds.contains(k) { return }     // sounds without a switch still play
+        Sounds.shared.play(a, current.animal, volume: soundVolume)
+    }
+    func soundOn(_ k: SoundKind) -> Bool { !mutedSounds.contains(k) }
+    func setSound(_ k: SoundKind, _ on: Bool) { if on { mutedSounds.remove(k) } else { mutedSounds.insert(k) } }
     private func changed() { onStyle?() }
     private func scheduleSave() {
         saving?.cancel(); let w = DispatchWorkItem { [weak self] in self?.save() }; saving = w

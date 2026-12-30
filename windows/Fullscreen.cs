@@ -9,17 +9,17 @@ static class Fullscreen
     const int RunningD3DFullScreen = 3, WindowStyle = -16, Caption = 0x00C00000, ExtendedFrameBounds = 9;
     static readonly uint OwnPid = (uint)Process.GetCurrentProcess().Id;
 
-    public static bool Active()
+    public static bool Active(bool exclusive)
     {
         var h = Native.GetForegroundWindow();
         if (h == IntPtr.Zero || h == Native.GetDesktopWindow() || h == Native.GetShellWindow() ||
             Native.IsIconic(h) || !Native.IsWindowVisible(h)) return false;
         if (Native.GetWindowThreadProcessId(h, out uint pid) == 0 || pid == OwnPid) return false;
         var name = new StringBuilder(256); Native.GetClassName(h, name, name.Capacity);
-        if (IsShell(name.ToString())) return false;
+        if (GamePause.KeepVisible(name.ToString())) return false;
 
         // Preserve the existing exclusive fullscreen detection.
-        if (Native.SHQueryUserNotificationState(out int q) == 0 && q == RunningD3DFullScreen) return true;
+        if (exclusive) return true;
 
         // DWM gives visible bounds, without the invisible resize borders of GetWindowRect.
         // Our process is per-monitor DPI aware, so both rectangles use physical pixels.

@@ -30,12 +30,37 @@ static class SelfTest
         Check("a smaller or shifted window is not fullscreen", !Fullscreen.CoversMonitor(Rect(1, 0, 1921, 1080), monitor, false, false));
         Check("invalid monitor is not fullscreen", !Fullscreen.CoversMonitor(monitor, Rect(0, 0, 0, 0), false, false));
         Check("desktop and taskbar are not fullscreen apps", Fullscreen.IsShell("Progman") && Fullscreen.IsShell("WorkerW") && Fullscreen.IsShell("Shell_TrayWnd") && Fullscreen.IsShell("Shell_SecondaryTrayWnd") && !Fullscreen.IsShell("GameWindow"));
+        var followSpeedSettings = new Settings();
+        Check("followSpeed default", followSpeedSettings.followSpeed == 1);
+        followSpeedSettings.followSpeed = 2;
+        var followSpeedJson = new System.Web.Script.Serialization.JavaScriptSerializer();
+        Check("followSpeed round trip", followSpeedJson.Deserialize<Settings>(followSpeedJson.Serialize(followSpeedSettings)).followSpeed == 2);
+        var screen = new Native.RECT { l = -1920, r = 0, b = 1080 };
+        Check("full screen on secondary monitor", GamePause.Covers(screen, screen));
+        var smaller = screen;
+        smaller.b -= 40;
+        Check("maximized is not full screen", !GamePause.Covers(smaller, screen));
+        Check("browser full screen", GamePause.KeepVisible("Chrome_WidgetWin_1") && GamePause.KeepVisible("MozillaWindowClass"));
+        Check("desktop stays visible", GamePause.KeepVisible("WorkerW"));
+        Check("unknown borderless engine", !GamePause.KeepVisible("UnknownEngine"));
+        screen.t++;
+        Check("one pixel rounding", GamePause.Covers(screen, new Native.RECT { l = -1920, b = 1080 }));
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
+        var extraGapSettings = new Settings();
+        Check("extraGap default", extraGapSettings.extraGap == 0);
+        extraGapSettings.extraGap = 25;
+        var extraGapJson = new System.Web.Script.Serialization.JavaScriptSerializer();
+        Check("extraGap round trip", extraGapJson.Deserialize<Settings>(extraGapJson.Serialize(extraGapSettings)).extraGap == 25);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
         foreach (var (n, x, y) in new[] { ("right", 900.0, 500.0), ("left", 100, 500), ("up", 500, 900), ("down", 500, 100) }) { f = Fresh(); var r = Go(0.6, f, (t, i) => At(x, y)); Check("runs " + n, r.Contains(Act.run)); Check("catches up " + n, M.hypot(f.pos.x - x, f.pos.y - y) < 45, f.gap); }
         foreach (var (n, a) in new[] { ("right", 0f), ("left", M.PI), ("up", M.PI / 2), ("down", -M.PI / 2) }) foreach (var v in new[] { 60.0, 150, 400 })
             { f = Fresh(); Go(1, f, (t, i) => At(500 + Math.Cos(a) * v * t, 500 + Math.Sin(a) * v * t)); Check($"faces {n} when going {n} at {v}", M.abs(M.wrapAngle(f.anim.heading - a)) < 0.3f, f.anim.heading); }
+        var hideAfterSettings = new Settings();
+        Check("hideAfter default", hideAfterSettings.hideAfter == 0);
+        hideAfterSettings.hideAfter = 12;
+        var hideAfterJson = new System.Web.Script.Serialization.JavaScriptSerializer();
+        Check("hideAfter round trip", hideAfterJson.Deserialize<Settings>(hideAfterJson.Serialize(hideAfterSettings)).hideAfter == 12);
         f = Fresh(); float worst = 0; Go(20, f, (t, i) =>
         {
             var m = At(500 + 380 * Math.Sin(t * 3.1) * Math.Cos(t * 1.7), 500 + 300 * Math.Sin(t * 2.3)); m.leftClicks = i % 47 == 0 ? 1 : 0; m.scroll = i % 200 < 30 ? 6 : 0;
@@ -43,12 +68,70 @@ static class SelfTest
         }); Check("body holds together", worst < 95, worst);
         f = Fresh(); for (int i = 0; i < 40; i++) { var m = At(900, 500); m.leftClicks = 1; f.step(0.5, m); } Check("survives a slow computer", f.anim.pose.head.Length < 95);
         f = Fresh(); Check("slow move walks", Go(1, f, (t, i) => At(500 + 90 * t, 500)).Contains(Act.walk));
+        var typingOpacitySettings = new Settings();
+        Check("typingOpacity default", typingOpacitySettings.typingOpacity == 0);
+        typingOpacitySettings.typingOpacity = .4;
+        var typingOpacityJson = new System.Web.Script.Serialization.JavaScriptSerializer();
+        Check("typingOpacity round trip", typingOpacityJson.Deserialize<Settings>(typingOpacityJson.Serialize(typingOpacitySettings)).typingOpacity == .4);
         MouseSample Still500(Action<int, Box> c, int i) { var b = new Box { m = At(500, 500) }; c(i, b); return b.m; }
         bool Does(double secs, Act a, Action<int, Box> c) { f = Fresh(); return Go(secs, f, (t, i) => Still500(c, i)).Contains(a); }
         Check("left click", Does(0.1, Act.leftPaw, (i, b) => b.m.leftClicks = i == 2 ? 1 : 0)); Check("right click", Does(0.1, Act.rightPaw, (i, b) => b.m.rightClicks = i == 2 ? 1 : 0)); Check("middle click", Does(0.1, Act.bothPaws, (i, b) => b.m.otherClicks = i == 2 ? 1 : 0));
         f = Fresh(); Check("drag", Go(0.5, f, (t, i) => { var m = At(500 + 100 * t, 500); m.left = true; m.leftClicks = i == 0 ? 1 : 0; return m; }).Contains(Act.drag));
         Go(1, f, (t, i) => At(550, 500)); Check("drag ends", f.anim.act == Act.idle, f.anim.act);
-        Check("scroll rolls", Does(0.4, Act.roll, (i, b) => b.m.scroll = 4)); Go(1, f, (t, i) => At(500, 500)); Check("roll ends", f.anim.act == Act.idle, f.anim.act);
+        MouseSample Wheel(double delta) { var m = At(500, 500); m.scroll = delta; return m; }
+        f = Fresh(); int landings = 0, rollCues = 0; float crouch = 0;
+        // Reverse halfway through a continuous scroll, then leave the pointer still for one second.
+        for (int frame = -23; frame <= 60; frame++)
+        {
+            float before = f.anim.landingTime;
+            f.step(1 / 60.0, Wheel(frame <= -12 ? 4 : frame <= 0 ? -4 : 0));
+            if (f.cue == Act.roll) rollCues++;
+            if (before < 0 && f.anim.landingTime >= 0) landings++;
+            var p = f.anim.pose;
+            if (frame == 18) Check("scroll rolls until the wheel settles", f.anim.act == Act.roll && landings == 0);
+            if (frame == 26) Check("no burst in midair", p.lift > 0 && !Effects.Active(f.anim));
+            if (frame == 29)
+            {
+                bool grounded = new[] { p.fl, p.fr, p.hl, p.hr }.All(foot => Math.Abs(foot.z - 5) < 0.5f);
+                Check("burst at four-paw contact", Effects.Active(f.anim) && grounded && p.lift == 0 && Math.Abs(M.wrapAngle(p.rollY)) < 0.01f);
+            }
+            if (frame == 32) { crouch = p.chest.z; Check("lands with paws spread", p.fl.y - p.fr.y > 14 && p.hl.y - p.hr.y > 15); }
+            if (frame == 42) Check("rebounds after landing", f.anim.landingTime > 0 && p.chest.z > crouch + 1);
+        }
+        Check("one landing and sound across scroll reversal", landings == 1 && rollCues == 1);
+        Check("roll ends", f.anim.act == Act.idle && !f.anim.landing && !Effects.Active(f.anim), f.anim.act);
+        Follower AfterScroll(bool allow = true) { var q = Fresh(); q.allowLanding = allow; q.step(1 / 60.0, Wheel(4)); Go(0.55, q, (t, i) => At(500, 500)); return q; }
+        f = AfterScroll(false); Check("stickers skip landing", f.anim.act == Act.idle && f.anim.landingTime < 0);
+        f = AfterScroll(); Check("single wheel tick lands", f.anim.act == Act.roll && f.anim.landingTime > 0);
+        f.step(1 / 60.0, Wheel(-4)); Check("scroll resumes during landing", f.anim.act == Act.roll && f.anim.landingTime < 0);
+        // Same wheel gesture in eight directions, with a walk or a run already in progress.
+        for (int dir = 0; dir < 8; dir++) foreach (bool fast in new[] { false, true })
+        {
+            double angle = dir * Math.PI / 4;
+            f = Fresh(); bool burst = false; int runFrame = -1; float low = 100;
+            for (int frame = -20; frame <= 48; frame++)
+            {
+                double d = (frame + 20) * (fast ? 6 : 1.5);
+                var m = At(500 + d * Math.Cos(angle), 500 + d * Math.Sin(angle));
+                if (frame <= 0) m.scroll = dir % 2 == 0 ? 4 : -4;
+                f.step(1 / 60.0, m);
+                if (f.anim.act == Act.run && runFrame < 0) runFrame = frame;
+                if (Effects.Active(f.anim)) { burst = true; low = Math.Min(low, f.anim.pose.chest.z); }
+            }
+            if (fast) Check($"roll straight into run at {dir * 45} degrees", runFrame == 20 && !burst);
+            else Check($"light landing into walk at {dir * 45} degrees", burst && low > crouch + 1 && low < 34 && f.anim.act == Act.walk && !Effects.Active(f.anim));
+        }
+        f = Fresh(); f.size = 0.4; f.step(1 / 120.0, Wheel(4));
+        for (int i = 1; i <= 90; i++) f.step(1 / 120.0, At(500 + i * 0.4, 500));
+        Check("subpixel motion gets the shorter landing", f.anim.act == Act.walk);
+        f = Fresh(); f.step(1 / 60.0, Wheel(4)); Go(0.4, f, (t, i) => At(500, 500));
+        f.step(1 / 60.0, At(700, 500)); Check("sprint in midair skips the burst", f.anim.act == Act.run && !Effects.Active(f.anim));
+        f = AfterScroll(); f.step(1 / 60.0, At(700, 500));
+        Check("sprint after contact keeps the burst briefly", f.anim.act == Act.run && !f.anim.landing && Effects.Active(f.anim));
+        Go(0.1, f, (t, i) => At(700 + 400 * t, 500)); Check("burst fades while running", !Effects.Active(f.anim));
+        f = AfterScroll(); f.allowLanding = false; f.step(1 / 60.0, At(500, 500));
+        Check("switching to a sticker clears the landing", !f.anim.landing && !Effects.Active(f.anim));
+        f = AfterScroll(); var click = At(500, 500); click.leftClicks = 1; f.step(1 / 60.0, click); Check("click interrupts landing", f.anim.act == Act.leftPaw && f.anim.landingTime < 0);
         Check("volume talks", Does(0.1, Act.meow, (i, b) => b.m.volume = i == 1 ? 0.5f : (float?)null)); Check("busy waits", Does(0.2, Act.loading, (i, b) => b.m.busy = true));
         f = Fresh(); var s = Go(1.6, f, (t, i) => At(500 + 35 * Math.Sin(t * 2 * Math.PI * 3), 500)); Check("gentle shake purrs", s.Contains(Act.purr) && !s.Contains(Act.fall));
         f = Fresh(); s = Go(1.6, f, (t, i) => At(500 + 150 * Math.Sin(t * 2 * Math.PI * 4), 500)); Check("hard shake falls", s.Contains(Act.fall) && !s.Contains(Act.purr));
@@ -72,23 +155,85 @@ static class SelfTest
             Check(toy + " moves smoothly", jump < 5 && body < 95, jump + " " + body);
             Go(0.1, f, (t, i) => At(560, 500)); Check("drops the " + toy + " when the mouse moves", f.anim.act != Act.play); Go(0.4, f, (t, i) => At(560, 500)); Check("and it is gone", f.anim.toyShow < 0.02f);
         }
+        Rodent rat = new Rodent { length = 1, snout = 1, tail = 1 }, ham = default;
+        f = Left(Plaything.fish); f.anim.kin = ham; Go(18, f, (t, i) => At(500, 500)); Check("a rodent runs in its wheel", f.anim.act == Act.play && f.anim.toy == Plaything.wheel);
+        f.anim.kin = null; Go(0.1, f, (t, i) => At(500, 500)); Check("a cat gets its own toy back", f.anim.toy == Plaything.fish);
+        {
+            var a = new Animator { kin = ham }; var had2 = new List<Plaything>(); float body = 0, full = 0;
+            for (int n = 0; n < 4; n++) { a.play(Act.play, true); had2.Add(a.toy); if (a.toy == Plaything.walnut) for (int i = 0; i < 1500; i++) { a.step(1 / 60f); body = new[] { body, a.pose.head.Length, a.pose.fl.Length, a.pose.hl.Length }.Max(); full = M.max(full, M.min(a.pose.cheekL, a.pose.cheekR)); } }
+            Check("wheel and walnut take turns", had2.SequenceEqual(new[] { Plaything.wheel, Plaything.walnut, Plaything.wheel, Plaything.walnut })); Check("walnuts end up in both cheeks", full > 0.9f && full < 1.4f && body < 95, full + " " + body);
+            a.play(Act.idle); for (int i = 0; i < 40; i++) a.step(1 / 60f); Check("cheeks empty when it stops", M.abs(a.pose.cheekL) + M.abs(a.pose.cheekR) < 0.1f);
+            a = new Animator { kin = rat }; a.play(Act.play); a.play(Act.play, true); float bulge = 0, far = 0; for (int i = 0; i < 1500; i++) { a.step(1 / 60f); bulge = new[] { bulge, a.pose.cheekL, a.pose.cheekR }.Max(); far = new[] { far, a.pose.head.Length, a.pose.fl.Length }.Max(); }
+            Check("a rat eats its walnut and keeps nothing", a.toy == Plaything.walnut && bulge < 0.01f && far < 95 && Toys.Walnut(9.3f, false).size < 0.5f && Toys.Walnut(10, false).u == null, bulge + " " + far);
+        }
+        {
+            float jump = 0, body = 0, old = Toys.Wheel(0).turn; for (int i = 1; i < 3600; i++) { float x = Toys.Wheel(i / 120f).turn; jump = M.max(jump, M.abs(x - old)); old = x; }
+            int every = Animator.flipEvery; Animator.flipEvery = int.MaxValue; var a = new Animator { kin = rat }; a.play(Act.play); for (int i = 0; i < 1500; i++) { a.step(1 / 60f); body = new[] { body, a.pose.head.Length, a.pose.fl.Length, a.pose.hl.Length }.Max(); }
+            Check("wheel moves smoothly", jump < 0.1f && body < 95, jump + " " + body);
+            Animator.flipEvery = 1; a = new Animator { kin = rat }; a.play(Act.play); bool top = false, dizzy = false; jump = body = 0; float round = 0; old = a.pose.rollY;
+            for (int i = 0; i < 720; i++) { a.step(1 / 60f); float d = M.wrapAngle(a.pose.rollY - old); old = a.pose.rollY; jump = M.max(jump, M.abs(d)); round += d; top |= M.cos(old) < -0.9f; dizzy |= a.eyes == EyeMode.dizzy; body = M.max(body, a.pose.head.Length); }
+            Check("the wheel takes it over the top once", top && dizzy && M.abs(round - 2 * M.PI) < 0.4f && jump < 0.2f && body < 95, round + " " + jump + " " + body);
+            jump = 0; old = Toys.Wheel(0, true).turn; for (int i = 1; i < 2400; i++) { float x = Toys.Wheel(i / 120f, true).turn; jump = M.max(jump, M.abs(M.wrapAngle(x - old))); old = x; } Check("the wheel never jumps", jump < 0.1f, jump);
+            Animator.flipEvery = every; int n = 0; for (int i = 0; i < 2000; i++) { a.play(Act.play, true); if (a.flips) n++; } Check("over the top is rare", n > 50 && n < 160, n);
+        }
+        f = Left(Plaything.none); f.anim.kin = ham; s = Go(41.5, f, (t, i) => At(500, 500)); Check("a rodent makes its bed first", f.anim.act == Act.sleep && f.anim.nap < 0 && f.anim.eyes == EyeMode.open && f.anim.bedShow > 0.9f);
+        Go(4, f, (t, i) => At(500, 500)); Check("then it sleeps in it", f.anim.nap > 0.8f && f.anim.eyes == EyeMode.closed); Check("a rodent wakes", Go(0.3, f, (t, i) => At(530, 500)).Contains(Act.wake)); Go(1, f, (t, i) => At(530, 500)); Check("the bed is gone", f.anim.bedShow < 0.02f);
         f = Left(Plaything.none); Check("no toy, no play", !Go(39, f, (t, i) => At(500, 500)).Contains(Act.play)); f = Left(Plaything.any); Go(18, f, (t, i) => At(500, 500)); Check("surprise picks a real toy", Toys.Real.Contains(f.anim.toy) && f.anim.act == Act.play);
         Check("one sound per click", Cues(1, (t, i) => Still500((n, b) => b.m.leftClicks = n == 2 ? 1 : 0, i)).SequenceEqual(new[] { Act.leftPaw })); Check("one sound per scroll", Cues(1, (t, i) => Still500((n, b) => b.m.scroll = 4, i)).SequenceEqual(new[] { Act.roll }));
         Check("one sound per volume change", Cues(1, (t, i) => Still500((n, b) => b.m.volume = n == 1 ? 0.5f : (float?)null, i)).SequenceEqual(new[] { Act.meow }));
         Check("hard shake sounds once", Cues(1.6, (t, i) => At(500 + 150 * Math.Sin(t * 2 * Math.PI * 4), 500)).SequenceEqual(new[] { Act.fall })); Check("moving and resting are silent", Cues(60, (t, i) => At(500 + Math.Min(400, 300 * t), 500)).Count == 0);
         var broken = Sounds.Broken(); Check("every sound is there", broken.Length == 0, string.Join(" ", broken));
+        bool soundMapOk = Enum.GetValues(typeof(Act)).Cast<Act>().All(a => (Sounds.Name(a, Animal.cat) != null) == (SoundEffects.Of(a) != null))
+            && SoundEffects.All.All(k => SoundEffects.Of(k.PreviewAct()) == k && Sounds.Name(k.PreviewAct(), Animal.cat) != null)
+            && SoundEffects.Of(Act.leftPaw) == SoundEffect.click && SoundEffects.Of(Act.rightPaw) == SoundEffect.click && SoundEffects.Of(Act.bothPaws) == SoundEffect.click
+            && SoundEffects.Of(Act.roll) == SoundEffect.roll && SoundEffects.Of(Act.purr) == SoundEffect.purr && SoundEffects.Of(Act.fall) == SoundEffect.fall && SoundEffects.Of(Act.meow) == SoundEffect.voice;
+        Check("every sounding act maps to a sound category", soundMapOk);
         f = Fresh(); Go(0.6, f, (t, i) => At(900, 500)); Go(1.5, f, (t, i) => At(900, 500)); Check("turns back to face you", M.abs(M.wrapAngle(f.anim.heading + 0.8f)) < 0.1f, f.anim.heading);
         var js = new System.Web.Script.Serialization.JavaScriptSerializer(); int lost = 0;
         for (int i = 0; i < 200; i++) { var r = Style.Surprise(); if (Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(r.ToJson()))).Key != r.Key) lost++; } Check("styles survive saving", lost == 0, lost);
         var mac = Style.FromJson(js.Deserialize<Dictionary<string, object>>("{\"id\":\"X\",\"name\":\"From a Mac\",\"animal\":\"fox\",\"pattern\":2,\"accessory\":\"bow\",\"fluff\":2.4000000953674316,\"nose\":true,\"emoji\":\"\U0001F438\"}")); Check("opens a style made on a Mac", mac.animal == Animal.fox && mac.pattern == Pattern.tuxedo && mac.accessory == Accessory.bow && mac.nose);
-        var a1 = new Model(); a1.set.sounds = false; a1.set.soundVolume = 0.3; a1.Select("marmalade"); a1.Edit(x => x.fur = "3366FF"); a1.Edit(x => x.name = "Blue"); Check("editing a built-in makes one copy", a1.custom.Count == 1 && a1.Current.name == "Blue" && Style.Builtins[1].fur == "F08C2E");
-        a1.Save(); var b1 = new Model(); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); b1.Save();
-        var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships five languages", new[] { "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
+        var pet = Style.FromJson(js.Deserialize<Dictionary<string, object>>("{\"id\":\"Y\",\"animal\":\"hamster\",\"pattern\":10,\"pinkPaws\":false,\"rodent\":{\"length\":0.85,\"snout\":0.75,\"tail\":0.5}}")); Check("and a rat made on a Mac", pet.Kin is Rodent r1 && r1.tail == 0.5f && !r1.Pouches && pet.pattern == Pattern.mantle && pet.pinkPaws == false && !pet.BarePaws);
+        pet.pattern = Pattern.piebald; pet.animal = Animal.cat; pet.FitPattern(); Check("a cat can't keep a rodent's pattern", pet.pattern == Pattern.patches && pet.Kin == null && Toys.Read("wheel") == Plaything.yarn);
+        var corgi = Style.Builtins.Single(x => x.id == "corgi");
+        Check("Corgi uses the dog voice", Sounds.Name(Act.meow, corgi.animal) == "voice-dog");
+        foreach (Act act in Enum.GetValues(typeof(Act)))
+        using (var frame = Still.Image(corgi, act, .25f))
+            Check("Corgi " + act, frame.GetPixel(0, 0).A == 0 && Enumerable.Range(0, 1200).Any(i => frame.GetPixel(i % 40 * 12, i / 40 * 14).A > 200));
+        var a1 = new Model();
+        Check("all sound categories default to on", SoundEffects.All.All(a1.IsSoundEnabled));
+        a1.set.sounds = true; a1.SetSoundEnabled(SoundEffect.click, false); a1.SetSoundEnabled(SoundEffect.voice, false);
+        Check("per-sound toggles filter playback and fallback preview",
+            !a1.ShouldPlaySound(Act.leftPaw) && !a1.ShouldPlaySound(Act.rightPaw) && !a1.ShouldPlaySound(Act.bothPaws) && !a1.ShouldPlaySound(Act.meow)
+            && a1.ShouldPlaySound(Act.roll) && a1.ShouldPlaySound(Act.purr) && a1.ShouldPlaySound(Act.fall) && !a1.ShouldPlaySound(Act.idle)
+            && a1.PreviewSoundAct == Act.roll);
+        a1.set.sounds = false;
+        Check("master mute silences without losing per-sound choices", !a1.ShouldPlaySound(Act.roll) && a1.PreviewSoundAct == null && a1.IsSoundEnabled(SoundEffect.roll) && !a1.IsSoundEnabled(SoundEffect.click));
+        a1.set.sounds = true; foreach (var k in SoundEffects.All) a1.SetSoundEnabled(k, false);
+        Check("muting all categories stays silent and keeps master on", a1.set.sounds && a1.PreviewSoundAct == null);
+        foreach (var k in SoundEffects.All) a1.SetSoundEnabled(k, k != SoundEffect.click && k != SoundEffect.voice);
+        a1.set.sounds = false; a1.set.soundVolume = 0.3; a1.Select("marmalade"); a1.Edit(x => x.fur = "3366FF"); a1.Edit(x => x.name = "Blue"); Check("editing a built-in makes one copy", a1.custom.Count == 1 && a1.Current.name == "Blue" && Style.Builtins[1].fur == "F08C2E");
+        Check("game pause defaults to on", a1.set.pauseInGames); a1.set.pauseInGames = false;
+        a1.Save(); var b1 = new Model(); Check("game pause stays off after restart", !b1.set.pauseInGames); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3 && !b1.IsSoundEnabled(SoundEffect.click) && !b1.IsSoundEnabled(SoundEffect.voice) && b1.IsSoundEnabled(SoundEffect.roll) && b1.IsSoundEnabled(SoundEffect.purr) && b1.IsSoundEnabled(SoundEffect.fall));
+        string setFile = Path.Combine(Store.Folder, "settings.json");
+        File.WriteAllText(setFile, "{\"sounds\":true,\"soundVolume\":0.5}");
+        var legacy = new Model(); Check("legacy config without mutedSounds enables all", SoundEffects.All.All(legacy.IsSoundEnabled));
+        File.WriteAllText(setFile, "{\"sounds\":true,\"mutedSounds\":null}");
+        var nullMuted = new Model(); Check("null mutedSounds defaults to all enabled", SoundEffects.All.All(nullMuted.IsSoundEnabled));
+        File.WriteAllText(setFile, "{\"sounds\":true,\"mutedSounds\":[\"purr\",\"unknown_sound\",null]}");
+        var mixed = new Model(); Check("unknown muted sound keys are ignored", !mixed.IsSoundEnabled(SoundEffect.purr) && mixed.IsSoundEnabled(SoundEffect.click) && mixed.IsSoundEnabled(SoundEffect.roll) && mixed.IsSoundEnabled(SoundEffect.fall) && mixed.IsSoundEnabled(SoundEffect.voice));
+        b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); foreach (var k in SoundEffects.All) b1.SetSoundEnabled(k, true); b1.Save();
+        b1.Select("lihua");
+        Check("Lihua has its own coat", b1.Current.id == "lihua" && b1.Current.IsBuiltin && b1.Current.animal == Animal.cat && b1.Current.Coat == Pattern.lihua);
+        var coat = Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(b1.Current.ToJson())));
+        Check("Lihua saves as a tabby for older apps", coat.pattern == Pattern.tabby && coat.Coat == Pattern.lihua);
+        coat.Coat = Pattern.tabby;
+        Check("ordinary tabby clears Lihua markings", coat.Coat == Pattern.tabby && !coat.ToJson().ContainsKey("tabbyVariant"));
+        var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships six languages", new[] { "en", "zh-Hans", "fr", "ja", "es", "ko" }.All(ids.Contains), string.Join(" ", ids));
         foreach (var l in Lang.All.Where(l => l.file == null && l.id != "en")) { var gone = en.Keys.Where(k => Language.Base(k) == k && !l.texts.ContainsKey(k)).ToArray(); Check(l.code + " is complete", gone.Length == 0, string.Join(" ", gone)); }
-        var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(Enum.GetNames(typeof(Plaything)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
+        var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(new[] { "sound.title" }).Concat(Enum.GetNames(typeof(SoundEffect)).Select(x => "sound." + x)).Concat(Toys.Choices(false).Concat(Toys.Choices(true)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Enum.GetNames(typeof(Power)).Select(x => "power." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
         Lang.Use("en"); Check("English stays as it was", Style.Builtins.All(x => x.Title == x.name && x.Says == x.word) && Lang.L("menu.off") == "Turn off" && Lang.L("cursor.login") == "Open when I sign in");
         string Finds(params string[] w) => Lang.Match(w)?.id;
-        Check("follows the computer", Finds("fr-CA") == "fr" && Finds("zh-CN") == "zh-Hans" && Finds("es-MX") == "es" && Finds("ja") == "ja" && Finds("xx", "ja-JP") == "ja" && Finds("en-GB", "fr") == "en" && Finds("") == null); Check("Traditional Chinese readers don't get Simplified", Finds("zh-Hant-TW") == null && Finds("zh-HK") == null);
+        Check("follows the computer", Finds("fr-CA") == "fr" && Finds("zh-CN") == "zh-Hans" && Finds("es-MX") == "es" && Finds("ja") == "ja" && Finds("ko-KR") == "ko" && Finds("xx", "ja-JP") == "ja" && Finds("en-GB", "fr") == "en" && Finds("") == null); Check("Traditional Chinese readers don't get Simplified", Finds("zh-Hant-TW") == "zh-Hant" && Finds("zh-HK") == "zh-Hant");
         Lang.Use("fr"); var own = Style.Builtins[8].Copy(); string was = own.Title; own.id = "X"; own.word = "Hello"; Check("built-in styles are translated, own names and words are not", was == "Ours" && own.Title == "Bear" && own.Says == "Hello" && Style.Builtins[8].Says == "GROAR !");
         Check("a copy of a copy keeps its name", Model.CopyName("Ours") == "Ours à moi" && Model.CopyName("Ours à moi") == "Ours à moi"); Check("fills in words", Lang.L("delete.ask", "name", "{name} $1") == "Supprimer « {name} $1 » ?");
         Language Read(string t) { try { return new Language(t, "t", null, en); } catch (Language.Problem) { return null; } }
@@ -97,7 +242,41 @@ static class SelfTest
         string mineFile = Path.Combine(Store.Folder, "in.txt"); File.WriteAllText(mineFile, "{\"language\":\"Nederlands\",\"code\":\"nl\",\"author\":\"../../An na\",\"texts\":{\"tab.style\":\"Stijl\"}}"); var nl = Lang.Add(mineFile); int had = Lang.All.Count; Lang.Add(mineFile);
         b1.Speak(nl.id); Check("somebody's own language works", Lang.L("tab.style") == "Stijl" && Lang.L("tab.cursor") == "Cursor" && Finds("nl-BE") == nl.id, nl.id); Check("its file stays in its folder", Path.GetFullPath(Path.GetDirectoryName(nl.file)) == Path.GetFullPath(Lang.Folder)); Check("adding it again replaces it", Lang.All.Count == had);
         b1.Save(); Lang.Use("en"); var again = new Model(); Check("the language is remembered", again.set.language == nl.id && Lang.Now.id == nl.id); Lang.Remove(nl); again.Speak(""); Check("a language can be removed", Lang.All.Count == had - 1 && Lang.Now.file == null); again.Speak("en"); again.Save();
+        // Heroes
+        Check("six heroes", Style.Builtins.Count(x => x.hero != Power.none) == 6); Style Json(string t) => Style.FromJson(js.Deserialize<Dictionary<string, object>>(t));
+        Check("styles saved before heroes still open", Json("{\"id\":\"OLD\",\"name\":\"Old\",\"accessory\":\"collar\",\"pattern\":1}").hero == Power.none && !Style.Builtins[0].ToJson().ContainsKey("hero"));
+        var brave = Json("{\"id\":\"X\",\"animal\":\"bear\",\"pattern\":7,\"accessory\":\"cape\",\"hero\":\"quake\"}"); Check("opens a hero made on a Mac", brave.animal == Animal.bear && brave.pattern == Pattern.hood && brave.accessory == Accessory.cape && brave.hero == Power.quake);
+        var later = Json("{\"id\":\"X\",\"name\":\"Later\",\"accessory\":\"jetpack\",\"fur\":\"112233\"}"); Check("something unknown doesn't lose the style", later.name == "Later" && later.fur == "112233" && later.accessory == Accessory.none);
+        foreach (var x in Style.Builtins)
+        {
+            var p = new Powers(); bool hero = x.hero != Power.none; f = Fresh(); int most = 0;
+            void Run(double secs, Func<double, int, MouseSample> g) { for (int i = 0; i < (int)(secs * 60); i++) { f.step(1 / 60.0, g(i / 60.0, i)); p.Step(1 / 60.0, x.hero, x, f.pos, 0.72, f.anim.act, f.cue, f.pos); most = Math.Max(most, p.Sparks(x, 0.72).Count); } }
+            Run(3, (t, i) => At(500 + 700 * Math.Sin(t * 4), 500 + 300 * Math.Cos(t * 5))); int behind = most; Run(3, (t, i) => At(500, 500)); most = 0; Run(0.4, (t, i) => { var m = At(500, 500); m.leftClicks = i == 2 ? 1 : 0; return m; });
+            Check(x.name + ": trail and tap", hero ? behind > 15 && most > 3 : behind == 0 && most == 0, $"trail {behind}, tap {most}"); Run(45, (t, i) => At(500, 500)); Check(x.name + ": nothing left while asleep", p.Empty);
+        }
+        // Long fur, and own recordings
+        var fluffy = Style.Builtins.First(x => x.id == "simba"); int parts = 0;
+        foreach (Act act in Enum.GetValues(typeof(Act))) foreach (Accessory wear in Enum.GetValues(typeof(Accessory))) { var x = fluffy.Copy(); x.accessory = wear; var a = new Animator { heading = 1 }; a.play(act); for (int i = 0; i < 40; i++) { a.step(1 / 20f); parts = Math.Max(parts, Rig.Build(a.pose, x, a.heading + a.spin, a.eyes, -1, a.time).prims.Count); } }
+        Check("long fur fits the renderer", parts > 60 && parts <= 100, parts); Check("long fur survives saving", Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(fluffy.ToJson()))).Key == fluffy.Key && !Style.Builtins[0].ToJson().ContainsKey("hair"));
+        string rec = Path.Combine(Store.Folder, "my cat.wav"); using (var from = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("purr.wav")) using (var to = File.Create(rec)) from.CopyTo(to);
+        var c1 = new Model(); c1.Select("simba"); Check("no recording at first", c1.Own == null); Check("a recording can be played", Sounds.Playable(rec)); File.WriteAllText(rec + ".mp3", "not a sound"); Check("a broken one is refused", !Sounds.Playable(rec + ".mp3"));
+        c1.UseSound(rec); string mine = Path.Combine(Store.Folder, c1.Own.file); Check("keeps its own copy", File.Exists(mine) && c1.Own.on && c1.Own.name == "my cat.wav"); c1.UseOwn(false); c1.Save(); var c2 = new Model(); Check("the switch survives a restart", c2.Own != null && !c2.Own.on); c2.UseOwn(true);
+        c2.Edit(x => x.fur = "101010"); Check("a changed copy keeps the sound", c2.Current.id != "simba" && c2.Own?.on == true); c2.Remove(c2.Current); Check("deleting the copy leaves Simba's sound", File.Exists(mine)); c2.Select("simba"); c2.UseSound(rec); Check("a new sound replaces the old file", !File.Exists(mine) && c2.Own != null);
+        c2.set.voices = new Dictionary<string, Voice> { ["simba"] = new Voice { file = "..\\outside.wav" } }; c2.Save(); Check("never plays files from elsewhere", new Model().Own == null); c2.set.voices = new Dictionary<string, Voice>(); c2.Select("midnight"); c2.Save();
+        string Ticks() => string.Join(",", Tray.SizeMenu(b1).DropDownItems.Cast<System.Windows.Forms.ToolStripMenuItem>().Select(x => x.Text + (x.Checked ? "*" : ""))); int told = 0; Action hear = () => told++; b1.Changed += hear; b1.Resize(72); string first = Ticks();
+        Tray.SizeMenu(b1).DropDownItems[2].PerformClick(); string big = Ticks(); double chosen = b1.set.size; b1.Resize(90); string between = Ticks(); b1.Changed -= hear; b1.Resize(chosen); b1.Save(); double kept = new Model().set.size; Lang.Use("en");
+        Check("the tray menu changes the size", first == "Small,Medium*,Large" && big == "Small,Medium,Large*" && between == "Small,Medium,Large" && chosen == 110 && kept == 110 && told == 3, first + " " + big + " " + between + " " + kept); b1.Resize(72);
         b1.AtLogin = true; bool on = b1.AtLogin; b1.AtLogin = false; Check("opens at sign-in, and can be turned off", on && !b1.AtLogin);
+        // Polite hover-avoidance: hops a moderate distance to a non-repeating corner after ~1.2s hover.
+        f = Fresh(); f.politeAvoid = true; f.workL = 0; f.workR = 1920; f.workB = -1080; f.workT = 0;
+        var pa = Go(2.6, f, (t, i) => At(500, -500));
+        double asideDist = M.hypot(f.pos.x - 500, f.pos.y + 500);
+        var spot1 = f.pos;
+        Check("polite avoid hops a short distance", f.Avoiding && asideDist > 30 && asideDist < 85 && (pa.Contains(Act.walk) || pa.Contains(Act.run)), $"{asideDist:0}px {f.anim.act}");
+        Go(0.8, f, (t, i) => At(512 + 250 * t, -500));
+        Check("polite avoid returns when mouse moves away", !f.Avoiding && M.hypot(f.pos.x - 712, f.pos.y + 500) < 55, $"{f.Avoiding} {M.hypot(f.pos.x - 712, f.pos.y + 500):0}px");
+        Go(2.6, f, (t, i) => At(500, -500));
+        Check("polite avoid picks a different corner next time", f.Avoiding && M.hypot(f.pos.x - spot1.x, f.pos.y - spot1.y) > 40, $"{M.hypot(f.pos.x - spot1.x, f.pos.y - spot1.y):0}px apart");
         File.WriteAllText(path, log.ToString()); return ok;
     }
     sealed class Box { public MouseSample m; }
@@ -108,7 +287,7 @@ static class SelfTest
     public static bool Screen(string dir)
     {
         var area = System.Windows.Forms.Screen.PrimaryScreen.Bounds; double cx = area.Width / 2.0, cy = -area.Height / 2.0; var seen = new HashSet<Act>(); int n = 0, frames = 0; double next = 0; var end = new ManualResetEvent(false);
-        var model = new Model(); model.set.sounds = false; model.Select("marmalade");
+        var model = new Model(); model.set.sounds = false; model.set.politeAvoid = false; model.Select("marmalade");
         var o = new Overlay(model) { done = () => end.Set() };
         o.script = t =>
         {
@@ -127,10 +306,17 @@ static class SelfTest
         foreach (var a in new[] { Act.run, Act.leftPaw, Act.roll, Act.meow, Act.fall }) Check("shows " + a, seen.Contains(a));
 
         // Real input, sent through Windows itself
+        var originals = new[] { 32649, 32513, 32644, 32645, 32514 }.ToDictionary(id => id, SystemPointer.Fingerprint);
         long arrow = SystemPointer.Fingerprint(); seen.Clear(); int fullscreen = 0, liveFrames = 0;
         o = new Overlay(model) { fullscreen = () => Volatile.Read(ref fullscreen) != 0 };
         o.watch = (t, s, f) => { Interlocked.Increment(ref liveFrames); lock (seen) seen.Add(f.anim.act); };
-        o.Start(); Thread.Sleep(1500); long dot = SystemPointer.Fingerprint(); Check("the arrow turns into a dot", dot != arrow);
+        o.Start();
+        Check("pointer replacement starts", Soon(() => o.DotVisible || (!SystemPointer.Hidden && SystemPointer.Fingerprint() != arrow)));
+        long dot = SystemPointer.Fingerprint(); bool native = SystemPointer.Hidden;
+        bool ShowingDot() => native ? SystemPointer.Hidden && o.DotVisible : SystemPointer.Fingerprint() == dot;
+        bool Restored() => !SystemPointer.Hidden && !o.DotVisible && SystemPointer.Fingerprint() == arrow;
+        Check("the dot is visible", ShowingDot() && (native || dot != arrow));
+        foreach (var id in originals.Keys) Check("pointer " + id, SystemPointer.Fingerprint(id) == (native ? originals[id] : dot));
         void Send(int x, int y, int data, int flags) => Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = x, dy = y, data = data, flags = flags } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
         void Move(double x, double y) => Send((int)(x * 65535), (int)(y * 65535), 0, 0x8001);
         bool Saw(Act a) { lock (seen) return seen.Contains(a); }
@@ -139,29 +325,32 @@ static class SelfTest
         Send(0, 0, 0, 0x8); Send(0, 0, 0, 0x10); Thread.Sleep(600); Check("hears a right click", Saw(Act.rightPaw));
         for (int i = 0; i < 6; i++) { Send(0, 0, -120, 0x800); Thread.Sleep(60); } Thread.Sleep(300); Check("hears scrolling", Saw(Act.roll));
         o.ToggleYarn(); Thread.Sleep(500); Check("throws the yarn", o.HasYarn && o.failed == null); Shot(Path.Combine(dir, "yarn.png")); o.ToggleYarn(); Thread.Sleep(300); Check("puts the yarn away", !o.HasYarn);
-        model.set.hidePointer = false; Thread.Sleep(500); Check("shows the arrow when asked", SystemPointer.Fingerprint() == arrow); model.set.hidePointer = true; Thread.Sleep(500);
+        model.set.hidePointer = false; Thread.Sleep(500); Check("shows the arrow when asked", Soon(Restored)); model.set.hidePointer = true; Thread.Sleep(500);
         // Typing hides everything, but clicks in an administrator program must not be mistaken for typing.
         void Key() { foreach (int up in new[] { 0, 2 }) Native.SendInput(1, new[] { new Native.MOUSEINPUT { type = (IntPtr)1, dx = 0x10, dy = up } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT))); }
         bool Soon(Func<bool> f) => SpinWait.SpinUntil(() => { Thread.Sleep(30); return f(); }, 3000);
         Check("asks Windows what it may hear", Reach.Now() == Hearing.all, Reach.Now());
-        Key(); Check("typing hides the dot", Soon(() => SystemPointer.Fingerprint() != dot && SystemPointer.Fingerprint() != arrow));
-        o.hearing = () => Hearing.administrator; Check("the dot is back in an administrator program", Soon(() => SystemPointer.Fingerprint() == dot));
-        Key(); Thread.Sleep(700); Check("and stays there", SystemPointer.Fingerprint() == dot);
-        o.hearing = () => Hearing.elsewhere; Check("the permission screen gets the normal arrow", Soon(() => SystemPointer.Fingerprint() == arrow));
-        o.hearing = () => Hearing.all; Check("and the dot returns after it", Soon(() => SystemPointer.Fingerprint() == dot));
+        Key(); Check("typing hides the dot", Soon(() => native ? SystemPointer.Hidden && !o.DotVisible : SystemPointer.Fingerprint() != dot && SystemPointer.Fingerprint() != arrow));
+        if (!native) Check("typing hides the other pointers", Soon(() => originals.Keys.All(id => SystemPointer.Fingerprint(id) == SystemPointer.Fingerprint())));
+        o.hearing = () => Hearing.administrator; Check("the dot is back in an administrator program", Soon(ShowingDot));
+        Key(); Thread.Sleep(700); Check("and stays there", ShowingDot());
+        o.hearing = () => Hearing.elsewhere; Check("the permission screen gets the normal arrow", Soon(Restored));
+        o.hearing = () => Hearing.all; Check("and the dot returns after it", Soon(ShowingDot));
         o.ToggleYarn(); Check("yarn ready before fullscreen", SpinWait.SpinUntil(() => o.HasYarn, 3000));
         Volatile.Write(ref fullscreen, 1);
-        Check("fullscreen gives the arrow back and removes yarn", SpinWait.SpinUntil(() => !o.HasYarn && SystemPointer.Fingerprint() == arrow, 3000));
+        Check("fullscreen gives the arrow back and removes yarn", SpinWait.SpinUntil(() => !o.HasYarn && Restored(), 3000));
         int pausedFrames = Volatile.Read(ref liveFrames); Thread.Sleep(500);
         Check("fullscreen stops drawing", Volatile.Read(ref liveFrames) == pausedFrames && !o.HasYarn);
         o.hearing = () => Hearing.elsewhere;
         Volatile.Write(ref fullscreen, 0); Thread.Sleep(500);
-        Check("permission screen keeps the fullscreen overlay suspended", Volatile.Read(ref liveFrames) == pausedFrames && SystemPointer.Fingerprint() == arrow);
+        Check("permission screen keeps the fullscreen overlay suspended", Volatile.Read(ref liveFrames) == pausedFrames && Restored());
         o.hearing = () => Hearing.all;
-        Check("leaving fullscreen resumes the cat and dot", SpinWait.SpinUntil(() => Volatile.Read(ref liveFrames) > pausedFrames && SystemPointer.Fingerprint() != arrow, 3000));
+        Check("leaving fullscreen resumes the cat and dot", SpinWait.SpinUntil(() => Volatile.Read(ref liveFrames) > pausedFrames && ShowingDot(), 3000));
         Volatile.Write(ref fullscreen, 1);
-        Check("fullscreen can suspend twice", SpinWait.SpinUntil(() => SystemPointer.Fingerprint() == arrow, 3000));
-        o.Stop(); Check("gives the arrow back", SystemPointer.Fingerprint() == arrow); Check("no errors", o.failed == null, o.failed);
+        Check("fullscreen can suspend twice", SpinWait.SpinUntil(Restored, 3000));
+        o.Stop(); Volatile.Write(ref fullscreen, 0); int late = 0; o.loudness = () => { Thread.Sleep(4000); return 0.5f; }; o.watch = (t, s, f) => Interlocked.Increment(ref late); o.Start(); Thread.Sleep(2500); Check("keeps moving while Windows answers late", late > 20, late);
+        o.Stop(); Check("gives the arrow back", Soon(Restored)); Check("no errors", o.failed == null, o.failed);
+        foreach (var p in originals) Check("restores pointer " + p.Key, Soon(() => SystemPointer.Fingerprint(p.Key) == p.Value));
         File.WriteAllText(Path.Combine(dir, "screen.txt"), log.ToString()); return ok;
     }
 
@@ -185,25 +374,30 @@ static class SelfTest
         Directory.CreateDirectory(dir); Watch(Path.Combine(dir, "studio.txt"), 240);
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; var model = new Model(); model.set.sounds = false; model.Select("tuxedo");
         var s = new Studio(model); s.Show(); Exception bad = null; app.DispatcherUnhandledException += (o, e) => { bad = e.Exception; e.Handled = true; };
-        void Wait(double secs) { var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(secs) }; t.Tick += (o, e) => { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
+        // The timer goes first: without a graphics card the preview can keep the window so busy that a timer in the background never gets its turn.
+        void Wait(double secs) { var f = new DispatcherFrame(); var t = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(secs) }; t.Tick += (o, e) => { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
         Wait(1.5); s.Snap(Path.Combine(dir, "studio-style.png")); Shot(Path.Combine(dir, "studio-screen.png")); int steps = 0;
         foreach (var now in s.ClickEverything()) { step = now; Wait(0.06); steps++; if (now == "cursor tab") { Wait(0.4); s.Snap(Path.Combine(dir, "studio-cursor.png")); } if (now == "style Emoji") { Wait(0.4); s.Snap(Path.Combine(dir, "studio-emoji.png")); } if (bad != null) { Check(now, false, bad); break; } }
         Check("every button works", bad == null, steps + " presses");
         foreach (var l in Lang.All)
         {
-            step = "language " + l.id; model.Speak(l.id); var on = new[] { "bear", "fox", "marmalade", "santa", "midnight", "smoke" };
+            step = "language " + l.id; model.Speak(l.id); var on = new[] { "bear", "fox", "marmalade", "voltpaw", "simba", "smoke" };
             foreach (var look in new[] { "yarn", "parts" })
             {
                 s.Dress(look); for (int i = 0; i < 6; i++) { if (l.id != "en" && i != 5 && (look == "yarn") != (i % 2 == 0)) continue; model.Select(on[i]); s.OpenTab(i); Wait(0.2); s.Snap(Path.Combine(dir, l.id + "-" + look + "-" + i + ".png")); }
+                model.set.sounds = true; model.SetSoundEnabled(SoundEffect.roll, false); model.SetSoundEnabled(SoundEffect.fall, false); s.OpenTab(5); s.ScrollPanel(470); Wait(0.2); s.Snap(Path.Combine(dir, l.id + "-" + look + "-sounds.png"));
+                if (l.id == "en" && look == "yarn") { model.set.sounds = false; s.OpenTab(5); s.ScrollPanel(470); Wait(0.2); s.Snap(Path.Combine(dir, "en-yarn-sounds-off.png")); }
+                model.set.sounds = false; foreach (var k in SoundEffects.All) model.SetSoundEnabled(k, true);
                 Studio.Snap(s.Languages(), Path.Combine(dir, l.id + "-picker-" + look + ".png"));
             }
             s.Dress("yarn"); model.Select("frog"); s.OpenTab(0); Wait(0.2); s.Snap(Path.Combine(dir, l.id + "-emoji.png"));
-            foreach (var id in new[] { "midnight", "bunny" }) using (var i = Still.Image(Style.Builtins.First(x => x.id == id), Act.meow, 0.5f)) i.Save(Path.Combine(dir, l.id + "-says-" + id + ".png"), ImageFormat.Png);
+            foreach (var id in new[] { "midnight", "bunny", "lihua" }) using (var i = Still.Image(Style.Builtins.First(x => x.id == id), Act.meow, 0.5f)) i.Save(Path.Combine(dir, l.id + "-says-" + id + ".png"), ImageFormat.Png);
         }
         Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
+        step = "rodent"; foreach (var id in new[] { "syrian", "fancyrat" }) { model.Select(id); foreach (int i in new[] { 0, 2, 5 }) { s.OpenTab(i); Wait(0.3); s.Snap(Path.Combine(dir, "studio-" + id + "-" + i + ".png")); } } foreach (int i in new[] { 0, 2, 5 }) s.ClickForm(i); Check("every setting of a rodent moves", bad == null, bad); model.Remove(model.Current);
         step = "own styles"; model.Select("fox"); model.Edit(x => x.fur = "3366FF"); model.Add(Style.Surprise()); Wait(0.6); s.Snap(Path.Combine(dir, "studio-own.png"));
         foreach (bool red in new[] { true, false }) { Model.Red = red; Still.AppIcon(Style.Builtins[1], 256).Save(Path.Combine(dir, red ? "icon-yarn.png" : "icon-parts.png")); }
-        step = "every setting"; int pressed = 0; foreach (var look in new[] { "parts", "yarn" }) { s.Dress(look); for (int i = 0; i < 6; i++) { pressed += s.ClickForm(i); Wait(0.05); } } Check("every setting moves", pressed > 100 && bad == null, pressed + " " + bad); Check("the design is remembered", model.set.look == "yarn"); s.Snap(Path.Combine(dir, "studio-after.png")); Check("own styles appear", model.custom.Count == 2 && bad == null, bad);
+        step = "every setting"; int pressed = 0; foreach (var look in new[] { "parts", "yarn" }) { s.Dress(look); for (int i = 0; i < 6; i++) { model.Edit(x => x.animal = Animal.cat); pressed += s.ClickForm(i); Wait(0.05); } } Check("every setting moves", pressed > 100 && bad == null, pressed + " " + bad); Check("the design is remembered", model.set.look == "yarn"); s.Snap(Path.Combine(dir, "studio-after.png")); Check("own styles appear", model.custom.Count == 2 && bad == null, bad);
         step = "closing"; s.Close(); Wait(0.2); Check("closes", bad == null, bad); File.WriteAllText(Path.Combine(dir, "studio.txt"), log.ToString()); return ok;
     }
 }

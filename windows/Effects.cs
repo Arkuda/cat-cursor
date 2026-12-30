@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
@@ -14,15 +15,15 @@ static class Effects
     {
         foreach (char c in s ?? "")
         {
-            string n = c >= 0x3040 && c < 0x3100 ? "Yu Gothic UI" : c >= 0x2E80 && c < 0xA000 || c >= 0xFF00 && c < 0xFFEF ? (Lang.Now.code.StartsWith("ja") ? "Yu Gothic UI" : "Microsoft YaHei") : c >= 0xAC00 && c < 0xD7B0 ? "Malgun Gothic" : c >= 0x0900 && c < 0x0E00 ? "Nirmala UI" : c >= 0x0E00 && c < 0x0F00 ? "Leelawadee UI" : null;
+            string n = c >= 0x3040 && c < 0x3100 ? "Yu Gothic UI" : c >= 0x2E80 && c < 0xA000 || c >= 0xFF00 && c < 0xFFEF ? (Lang.Now.code.StartsWith("ja") ? "Yu Gothic UI" : "Microsoft YaHei") : c >= 0xAC00 && c < 0xD7B0 ? "Malgun Gothic" : c >= 0x0900 && c < 0x0E00 ? "Nirmala UI" : c >= 0x0E00 && c < 0x0F00 ? "Leelawadee UI" : (c >= 0x1E00 && c < 0x1F00) || (c >= 0x0102 && c <= 0x01B0) ? "Segoe UI" : null;
             if (n == null) continue;
             lock (fonts) { if (!fonts.TryGetValue(n, out var f)) { try { f = new FontFamily(n); } catch (ArgumentException) { f = FontFamily.GenericSansSerif; } fonts[n] = f; } return f; }
         }
         return Bubble;
     }
-    static readonly System.Collections.Generic.Dictionary<string, FontFamily> fonts = new System.Collections.Generic.Dictionary<string, FontFamily>();
+    static readonly Dictionary<string, FontFamily> fonts = new Dictionary<string, FontFamily>();
 
-    public static bool Active(Animator a) => a.toyShow > 0.02f || a.act == Act.leftPaw || a.act == Act.rightPaw || a.act == Act.bothPaws || a.act == Act.sleep || a.act == Act.meow || a.act == Act.purr || a.act == Act.fall;
+    public static bool Active(Animator a) => a.burstTime >= 0 || a.toyShow > 0.02f || a.bedShow > 0.02f || a.act == Act.leftPaw || a.act == Act.rightPaw || a.act == Act.bothPaws || a.act == Act.sleep || a.act == Act.meow || a.act == Act.purr || a.act == Act.fall;
 
     /// Sets up `g` so that canvas units, y up, land on the picture.
     public static void Setup(Graphics g, int h, float scale, float ox = 0, float oy = 0)
@@ -37,10 +38,15 @@ static class Effects
 
     public static void Draw(Graphics g, Animator a, RigFrame f, Style s, bool bones = false)
     {
-        float t = a.t, hx = f.head.x, hy = f.head.y, top = f.earTop.y; var accent = Style.Rgb(s.accent);
+        float t = a.t, hx = f.head.x, top = f.earTop.y; var accent = Style.Rgb(s.accent);
         if (a.toyShow > 0.02f) Toys.Draw(g, a);
+        if (a.bedShow > 0.02f) Bed(g, a);
         switch (a.act)
         {
+            case Act.roll:
+            case Act.run:
+                if (a.burstTime >= 0 && s.animal != Animal.picture) Landing(g, f, a.burstTime, a.landingSide);
+                break;
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
             {
                 float k = (t - 0.09f) / 0.3f; if (k <= 0 || k >= 1) break;
@@ -52,10 +58,10 @@ static class Effects
                 }
                 break;
             }
-            case Act.sleep when t > 1.2f:
+            case Act.sleep when a.nap > 1.2f:
                 for (int i = 0; i < 3; i++)
                 {
-                    float k = ((t - 1.2f) / 2.7f + i / 3f) % 1;
+                    float k = ((a.nap - 1.2f) / 2.7f + i / 3f) % 1;
                     Text(g, "Z", hx + 12 + 17 * k + Sin(k * 7) * 2, top + 2 + 36 * k, 9 + 9 * k, Grey(0.15, Math.Min(1, k * 6) * (1 - k)), White, 0.15f);
                 }
                 break;
@@ -87,20 +93,80 @@ static class Effects
                     }
                 break;
             }
-            case Act.fall when t > 0.8f:
-            {
-                double fade = Math.Min(1, (t - 0.8) * 5) * Math.Min(1, Math.Max(0, (2.6 - t) * 4));
-                for (int i = 0; i < 5; i++) { double q = i / 5.0 * 2 * Math.PI + t * 4; Star(g, hx + Cos(q) * 23, hy + 27 + Sin(q) * 7, 4.2f - Sin(q), Fade(accent, fade), Fade(White, fade)); }
-                break;
-            }
+            case Act.fall when t > 0.8f: Stars(g, a, f, s, Math.Min(1, (t - 0.8) * 5) * Math.Min(1, Math.Max(0, (2.6 - t) * 4))); break;
         }
-        if (!bones) return;
+        if (bones) Bones(g, f);
+    }
+    static void Stars(Graphics g, Animator a, RigFrame f, Style s, double fade)
+    {
+        for (int i = 0; i < 5; i++) { double q = i / 5.0 * 2 * Math.PI + a.t * 4; Star(g, f.head.x + Cos(q) * 23, f.head.y + 27 + Sin(q) * 7, 4.2f - Sin(q), Fade(Style.Rgb(s.accent), fade), Fade(White, fade)); }
+    }
+    /// The runner is inside its wheel, so then the drawings go behind it...
+    public static bool Behind(Animator a) => a.toy == Plaything.wheel && a.toyShow > 0.02f;
+    /// ...except the near rim, and the stars after a trip over the top.
+    public static void InFront(Graphics g, Animator a, RigFrame f, Style s)
+    {
+        Toys.DrawWheel(g, a, true);
+        if (a.act == Act.play && a.eyes == EyeMode.dizzy) Stars(g, a, f, s, Math.Min(1, (a.t - 7.7) * 5) * Math.Min(1, Math.Max(0, (9.4 - a.t) * 4)));
+    }
+    /// A rodent's bed: wood shavings that fly up from its hands while it digs and land in a ring in front of it. It sleeps in the middle.
+    static void Bed(Graphics g, Animator a)
+    {
+        float t = a.bedTime, h = a.heading + a.spin, show = a.bedShow, wide = 38 + 10 * a.kin.GetValueOrDefault().length;
+        PointF On(V3 v) => new PointF(120 + v.x * Cos(h) - v.y * Sin(h), 58 + (v.x * Sin(h) + v.y * Cos(h)) * 0.42f + v.z * 0.9075f);
+        float Any(int i, int k) => M.frac(Sin(i * 12.99 + k * 78.23) * 437.58f);
+        var l = new List<(float y, GraphicsPath path, int colour)>();
+        for (int i = 0; i < 54; i++)
+        {
+            float q = (t - (i % 2 == 0 ? 0.4f : 1.7f) - Any(i, 1) * 0.75f) / 0.42f; if (q <= 0) continue;
+            float way = M.PI * (1.02f + 0.96f * (i + Any(i, 2)) / 54), up = Any(i, 3), k = Math.Min(1, q); PointF from = On(new V3(24, i % 4 < 2 ? 5 : -5, 4)), to = new PointF(119 + Cos(way) * wide * (0.94f + 0.12f * up), 55 + Sin(way) * 19 + up * 7);
+            float x = from.X + (to.X - from.X) * k, y = from.Y + (to.Y - from.Y) * k + 26 * 4 * k * (1 - k) * (0.6f + 0.5f * up), turn = Any(i, 4) * 2 * M.PI + (1 - k) * 7, bend = Any(i, 6) * 1.1f + 0.1f, size = (3 + 2.4f * Any(i, 5)) * show * Math.Min(1, k * 4);
+            PointF a1 = new PointF(-size, -size * 0.3f), b1 = new PointF(size, -size * 0.3f), mid = new PointF(size * 0.3f, size * bend); var p = new GraphicsPath();
+            p.AddBezier(a1, new PointF(a1.X + (mid.X - a1.X) * 2 / 3, a1.Y + (mid.Y - a1.Y) * 2 / 3), new PointF(b1.X + (mid.X - b1.X) * 2 / 3, b1.Y + (mid.Y - b1.Y) * 2 / 3), b1);
+            using (var m = new Matrix()) { m.Translate(x, y); m.Rotate(turn * 57.29578f); p.Transform(m); } l.Add((y, p, i % 3));
+        }
+        double fade = Math.Min(1, show * 1.5); var wood = new[] { "EBCF9B", "DDB676", "CF9F5B" };
+        foreach (var (_, p, c) in l.OrderByDescending(x => x.y)) using (p) { using (var n = Round(Fade(White, fade), 4.6f)) g.DrawPath(n, p); using (var n = Round(Fade(Style.Rgb(wood[c]), fade), 2.7f)) g.DrawPath(n, p); }
+    }
+    public static void Bones(Graphics g, RigFrame f)
+    {
         var cols = new[] { "E8536B", "4FB3E0", "E8536B", "4FB3E0", "9A6BE8", "E5B437", "62D08C", "62D08C" };
         for (int i = 0; i < f.bones.Count; i++)
         {
             var col = Style.Rgb(cols[i % 8]); var pts = f.bones[i].Select(p => new PointF(p.x, p.y)).ToArray();
             Line(g, pts, col, 1.3f, null);
             using (var p = new Pen(col, 0.7f)) foreach (var q in pts) { g.FillEllipse(Brushes.White, q.X - 1.5f, q.Y - 1.5f, 3, 3); g.DrawEllipse(p, q.X - 1.5f, q.Y - 1.5f, 3, 3); }
+        }
+    }
+
+    // Fan three marks out from the front foot and two from the back. Draw the dots
+    // separately from the stems so the marks read the same at cursor size on both platforms.
+    static void Landing(Graphics g, RigFrame f, float age, float front)
+    {
+        float k = M.clamp01(age / 0.34f), travel = 1 - (1 - k) * (1 - k) * (1 - k);
+        float fade = 1 - M.smooth((k - 0.48f) / 0.52f);
+        float pop = (0.38f + 0.62f * M.smooth(k / 0.21f)) * (0.65f + 0.35f * fade);
+        var yellow = Fade(Color.Gold, fade); var ink = Fade(Style.Rgb("553317"), fade);
+        using (var mark = new GraphicsPath())
+        {
+            mark.AddBezier(-1.6f, -1, -2, 3, -4.6f, 10, 0, 10);
+            mark.AddBezier(0, 10, 4.6f, 10, 2, 3, 1.6f, -1);
+            mark.CloseFigure(); mark.AddEllipse(-2.2f, -8, 4.4f, 4.4f);
+            void Bang(float side, float dx, float dy, float tilt, float size)
+            {
+                var foot = side < 0 ? f.leftFoot : f.rightFoot;
+                var state = g.Save();
+                // A far paw projects higher on screen. Keep its marks below the muzzle.
+                g.TranslateTransform(foot.x + side * (7 + dx * travel), Math.Min(foot.y, Rig.OriginY) - 4 + dy * travel);
+                g.RotateTransform(-side * tilt * 57.3f); g.ScaleTransform(size * pop, size * pop);
+                Shape(g, mark, yellow, ink);
+                g.Restore(state);
+            }
+            Bang(front, 22, 26, 0.38f, 1.13f);
+            Bang(front, 34, 9, 0.8f, 0.94f);
+            Bang(front, 23, -10, 1.16f, 0.76f);
+            Bang(-front, 20, 22, 0.48f, 1.03f);
+            Bang(-front, 30, -2, 1.02f, 0.87f);
         }
     }
 

@@ -40,6 +40,7 @@ struct StageView: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override var mouseDownCanMoveWindow: Bool { false }
         @objc func tick(_ l: CADisplayLink) {
+            if window?.isMiniaturized == true || NSApp.isHidden { last = 0; return }
             let dt = last == 0 ? 1 / 60.0 : min(0.05, l.timestamp - last); last = l.timestamp
             stage.anim.gait = stage.gait
             if stage.anim.finished { stage.anim.play(stage.act, restart: true) }
@@ -238,7 +239,7 @@ struct StyleEditor: View {
                     HStack(alignment: .bottom) { field(L("edit.emoji"), Binding(get: { s.emoji }, set: { v in model.edit { $0.emoji = v.last.map(String.init) ?? ""; $0.imageFile = nil } }), "🐸").frame(width: 90); Button(L("edit.emojiList")) { NSApp.orderFrontCharacterPalette(nil) }.buttonStyle(Pill(look: model.look)) }
                     Button(L("edit.ownPicture")) { model.choosePicture() }.buttonStyle(Pill(look: model.look, fill: .black.opacity(0.08)))
                 } else {
-                    tiles(L("edit.pattern"), Pattern.allCases, s.pattern, \.label, { $0.pattern = $1 }) { $0.pattern = $1 }
+                    tiles(L("edit.pattern"), Pattern.allCases, s.coat, \.label, { $0.coat = $1 }) { $0.coat = $1 }
                     color(L("edit.mainColour"), \.fur)
                     if s.pattern != .solid || s.animal == .bear { color(L("edit.secondColour"), \.fur2) }
                     color(L("edit.insideEars"), \.inner)
@@ -252,7 +253,7 @@ struct StyleEditor: View {
                 if s.animal != .bunny && s.animal != .bear { slider(L("edit.fluff"), .fluff, \.fluff, 0.8...3) }
             case 3:
                 tiles(L("edit.wearing"), Accessory.allCases, s.accessory, \.label, { $0.accessory = $1 }) { $0.accessory = $1 }
-                if s.accessory != .none || s.pattern.rawValue >= 6 { color(L("edit.itsColour"), \.accessoryColor) }
+                if s.accessory != .none || s.coat.isSuit { color(L("edit.itsColour"), \.accessoryColor) }
                 Tiles(label: L("edit.power"), look: model.look, tint: .hex(s.accent), items: Power.allCases.map { p in .init(id: "\(p)", label: p.label, symbol: Self.powers[p], on: p == s.power, pick: { model.edit { $0.power = p } }) })
                 if s.power != .none { color(L("edit.powerColour"), \.accent) }
             default:
@@ -272,6 +273,13 @@ struct CursorSettings: View {
     @ObservedObject var model: Model
     private func slider(_ t: String, _ p: Bit, _ b: Binding<Double>, _ r: ClosedRange<Double>, _ done: (() -> Void)? = nil) -> some View { PlaySlider(label: L(t), part: p, look: model.look, style: model.current, range: r, value: b, done: done) }
     private func toggle(_ t: String, _ b: Binding<Bool>) -> some View { Toggle(isOn: b) { Text(L(t)) }.toggleStyle(PlayToggle(look: model.look, style: model.current)) }
+    private func soundToggle(_ k: SoundKind) -> some View {
+        Toggle(isOn: Binding(get: { model.soundOn(k) }, set: { on in
+            model.setSound(k, on)
+            if on { model.sound(k.sample) }
+        })) { Text(k.label).font(.system(size: 12.5, weight: .semibold)) }
+        .toggleStyle(PlayToggle(look: model.look, style: model.current, plain: true))
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             slider("cursor.size", .size, $model.size, 36...150); slider("cursor.opacity", .opacity, $model.opacity, 0.3...1)
@@ -282,9 +290,11 @@ struct CursorSettings: View {
             toggle("cursor.hideArrow", $model.hidePointer)
             toggle("cursor.dot", $model.showDot).disabled(!model.hidePointer)
             toggle("cursor.typing", $model.hideTyping); toggle("cursor.naps", $model.naps)
+            toggle("cursor.hideInScreenshots", $model.hideInScreenshots)
             Divider()
             toggle("cursor.sounds", Binding(get: { model.sounds }, set: { model.sounds = $0; model.sound(.meow) }))
             slider("cursor.volume", .volume, $model.soundVolume, 0.05...1) { model.sound(.meow) }.disabled(!model.sounds).opacity(model.sounds ? 1 : 0.45)
+            Flow { ForEach(SoundKind.allCases) { soundToggle($0) } }.disabled(!model.sounds).opacity(model.sounds ? 1 : 0.45)
             Divider()
             toggle("cursor.login", Binding(get: { model.atLogin }, set: { model.atLogin = $0 }))
             if let e = model.loginError { Text(e).font(.system(size: 11)).foregroundStyle(.red) }

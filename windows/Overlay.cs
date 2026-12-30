@@ -19,6 +19,7 @@ class Layer : NativeWindow, IDisposable
     }
     public void Show(bool on) => Native.ShowWindow(Handle, on ? 8 : 0);
     public void Raise() => Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x413);        // other always-on-top windows may have covered us
+    public void Under(Layer other) => Native.SetWindowPos(Handle, other.Handle, 0, 0, 0, 0, 0x413);
     public void Dispose() { DestroyHandle(); s?.Dispose(); s = null; }
 }
 
@@ -26,7 +27,9 @@ class Layer : NativeWindow, IDisposable
 sealed class Ears : NativeWindow, IDisposable
 {
     public int left, right, other, events; public double scroll;
+    public bool buttonChanged;
     readonly byte[] buf = new byte[128];
+    public void Clear() { left = right = other = events = 0; scroll = 0; buttonChanged = false; }
     public Ears()
     {
         CreateHandle(new CreateParams { Parent = (IntPtr)(-3) });
@@ -40,6 +43,7 @@ sealed class Ears : NativeWindow, IDisposable
             if (Native.GetRawInputData(m.LParam, 0x10000003, buf, ref n, head) > 0 && BitConverter.ToInt32(buf, 0) == 0)
             {
                 events++; int f = BitConverter.ToUInt16(buf, head + 4); short d = BitConverter.ToInt16(buf, head + 6);
+                buttonChanged |= (f & 0xF) != 0;    // left or right, down or up
                 if ((f & 1) != 0) left++; if ((f & 4) != 0) right++; if ((f & 0x10) != 0) other++;
                 if ((f & 0xC00) != 0) scroll += d / 120.0 * 6;
             }
@@ -49,6 +53,24 @@ sealed class Ears : NativeWindow, IDisposable
     public void Dispose() => DestroyHandle();
 }
 
+/// Asks for the volume and for full-screen games on a thread of its own. Other programs answer these questions, and when they are slow the cat must not wait.
+sealed class Asker : IDisposable
+{
+    volatile bool stop, game; volatile object loudness; volatile Exception failed;
+    public float? Volume => loudness as float?;
+    public bool Game => game;
+    public Exception Failed => failed;
+    public Asker(Func<float?> volume)
+    {
+        new Thread(() =>
+        {
+            try { while (!stop) { loudness = volume(); game = Native.SHQueryUserNotificationState(out int q) == 0 && q == 3; Thread.Sleep(200); } }
+            catch (Exception e) { failed = e; }
+        }) { IsBackground = true, Name = "asker" }.Start();
+    }
+    public void Dispose() => stop = true;       // never waits for it: it may be held up right now
+}
+
 /// The cat on the screen. Runs on its own thread, so a busy settings window never makes it stutter.
 sealed class Overlay
 {
@@ -56,8 +78,9 @@ sealed class Overlay
     readonly ConcurrentQueue<Action> todo = new ConcurrentQueue<Action>();
     public Follower follower; public Yarn yarn;
     public volatile bool HasYarn;
+    public volatile bool DotVisible;
     /// Self-test only: replaces the real mouse, and sees every finished frame.
-    public Func<double, MouseSample?> script; public Func<bool> fullscreen; public Func<Hearing> hearing = Reach.Now; public Action<double, Surface, Follower> watch; public Action done;
+    public Func<double, MouseSample?> script; public Func<bool> fullscreen; public Func<Hearing> hearing = Reach.Now; public Func<float?> loudness = SystemVolume.Read; public Action<double, Surface, Follower> watch; public Action done;
     public Exception failed;
 
     public Overlay(Model m) { model = m; }
@@ -67,7 +90,7 @@ sealed class Overlay
         stop = false; thread = new Thread(() => { try { Loop(); } catch (Exception e) { failed = e; SystemPointer.Restore(true); Program.Oops(e); } }) { IsBackground = true, Name = "cat" };
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
     }
-    public void Stop() { if (thread == null) return; stop = true; if (Thread.CurrentThread != thread) thread.Join(3000); thread = null; HasYarn = false; SystemPointer.Restore(); }
+    public void Stop() { if (thread == null) return; stop = true; if (Thread.CurrentThread != thread) thread.Join(3000); thread = null; HasYarn = false; DotVisible = false; SystemPointer.Restore(); }
     public void ToggleYarn() => todo.Enqueue(() => { if (yarn.Present) yarn.Remove(); else yarn.Toss(); });
 
     static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
@@ -75,41 +98,52 @@ sealed class Overlay
     void Loop()
     {
         Native.timeBeginPeriod(1);
-        using (var win = new Layer(false)) using (var ears = new Ears())
+        if (model.Current.animal != Animal.picture) _ = Renderer.Shared;     // takes seconds the first time: before there is a window that would not answer meanwhile
+        using (var trail = new PowerLayer()) using (var win = new Layer(false)) using (var ears = new Ears()) using (var dot = new Layer(false)) using (var asker = script == null ? new Asker(loudness) : null)
         {
+            int radius = 0;
+            DotVisible = false;
             yarn = new Yarn(); follower = new Follower();
             Native.GetCursorPos(out var at); double S = Native.Scale(at), before = 0, slow = 1, raise = 0, fade = 1, scripted = 0;
             follower.jump(new P2(at.x / S + 60, -at.y / S + 30)); win.Canvas(8, 8).Clear(); win.Present(at.x, at.y, 0); win.Show(true);
-            float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, typing = false, away = false, game = false, suspended = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
+            float? volume = null, said = null; bool busy = false, menu = false, typing = false, away = false, game = false, suspended = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
+            IntPtr lastWindow = IntPtr.Zero;
+            IntPtr raiseForeground = IntPtr.Zero;
+            double checkUntil = 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (!stop)
             {
+                // Asks without waiting. PeekMessage alone doesn't count for Windows while there are no messages: after five seconds it takes us
+                // for "not responding" and may cover the cat with a frozen picture in a black box.
+                Native.MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 0, 0x4FF, 4);
                 while (Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1)) { Native.TranslateMessage(ref msg); Native.DispatchMessage(ref msg); }
                 while (todo.TryDequeue(out var job)) job();
                 double now = clock.Elapsed.TotalSeconds, dt = Math.Max(0.001, Math.Min(0.05, now - before)); before = now; slow += dt; raise += dt;
                 if (Native.GetCursorPos(out var spot)) at = spot;       // refused on the permission screen: stay where we were
                 var ci = new Native.CURSORINFO { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO)) }; bool known = Native.GetCursorInfo(ref ci);
 
-                if (slow > 0.2)     // things that only need checking a few times a second
+                if (script == null) { var foreground = Native.GetForegroundWindow(); if (foreground != lastWindow) { lastWindow = foreground; slow = 1; } }
+                bool raiseWindow = slow > 0.2;
+                if (raiseWindow)     // things that only need checking a few times a second
                 {
                     slow = 0; swapped = Native.GetSystemMetrics(23) != 0;
                     double s2 = Native.Scale(at); if (s2 != S) { follower.jump(new P2(follower.pos.x * S / s2, follower.pos.y * S / s2)); S = s2; }     // moved to a screen with another zoom level
-                    var v = SystemVolume.Read(); if (v is float a && volume is float b && Math.Abs(a - b) > 0.004f) said = a; volume = v;
+                    if (asker?.Failed is Exception wrong) throw new InvalidOperationException(wrong.Message, wrong);
+                    var v = asker?.Volume; if (v is float a && volume is float b && Math.Abs(a - b) > 0.004f) said = a; volume = v;
                     busy = known && (ci.cursor == SystemPointer.Starting || ci.cursor == SystemPointer.Wait);
                     var gt = new Native.GUITHREAD { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.GUITHREAD)) };
                     menu = Native.GetGUIThreadInfo(0, ref gt) && (gt.flags & 0x14) != 0;
-                    game = script == null && (fullscreen != null ? fullscreen() : Fullscreen.Active());
+                    game = script == null && model.set.pauseInGames && (fullscreen != null ? fullscreen() : Fullscreen.Active(!Native.Win7OrOlder && asker != null && asker.Game) || GamePause.Matches(lastWindow)); // Win7 mirror drivers may misreport QUNS_BUSY
                     var hears = script == null ? hearing() : Hearing.all; deaf = hears != Hearing.all; away = game || hears == Hearing.elsewhere;
-                    if (!away && !suspended) win.Raise();     // the taskbar comes forward whenever it is used
                 }
                 // Hide the actual topmost window, not just its pixels. While a game is
                 // foreground, don't raise it, animate the cat, or play sounds for game input.
                 if (game || (suspended && away))
                 {
-                    if (!suspended) { win.Show(false); SystemPointer.Restore(); pointer = "own"; suspended = true; }
+                    if (!suspended) { trail.Suspend(); win.Show(false); dot.Show(false); DotVisible = false; SystemPointer.Restore(); pointer = "own"; suspended = true; }
                     if (yarn.Present) yarn.Remove();
                     HasYarn = false; fade = 0; raise = 0; typing = false; said = null;
-                    ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
+                    ears.Clear();
                     var input = new Native.LASTINPUT { size = 8 }; if (Native.GetLastInputInfo(ref input)) lastInput = input.time;
                     Thread.Sleep(55); continue;
                 }
@@ -119,6 +153,16 @@ sealed class Overlay
                     suspended = false;
                     follower = new Follower(); follower.jump(new P2(at.x / S + 60, -at.y / S + 30));
                 }
+                // Start can come forward on release or take focus a few frames later.
+                if (ears.buttonChanged) checkUntil = now + 0.2;
+                if (!away && now < checkUntil)
+                {
+                    var active = Native.GetForegroundWindow();
+                    raiseWindow |= ears.buttonChanged || active != raiseForeground;
+                    raiseForeground = active;
+                }
+                ears.buttonChanged = false;
+                if (!away && raiseWindow) { win.Raise(); trail.Under(win); if (DotVisible) dot.Raise(); }
                 // Something was typed if Windows saw input and the mouse did nothing. No key is ever read.
                 // Windows hides clicks in administrator programs from us, so there the guess would be wrong.
                 var li = new Native.LASTINPUT { size = 8 }; Native.GetLastInputInfo(ref li); bool typed = li.time != lastInput && ears.events == 0; lastInput = li.time;
@@ -129,39 +173,65 @@ sealed class Overlay
                     m = new MouseSample { p = new P2(at.x / S, -at.y / S), left = Down(swapped ? 2 : 1), right = Down(swapped ? 1 : 2), other = Down(4), leftClicks = swapped ? ears.right : ears.left, rightClicks = swapped ? ears.left : ears.right, otherClicks = ears.other, scroll = ears.scroll, volume = said, busy = busy, small = menu, typed = typed };
                     said = null;
                 }
+                ears.Clear();
                 if (typed && !deaf && model.set.hideTyping && follower.idle > 0.3) typing = true;
-                ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
 
-                double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy);
-                var was = follower.pos; follower.step(dt, m);
+                follower.followSpeed = model.set.followSpeed; follower.extraGap = model.set.extraGap;
+                double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy); follower.politeAvoid = model.set.politeAvoid;
+                var mi = new Native.MONITORINFO { size = 40 };
+                if (Native.GetMonitorInfo(Native.MonitorFromPoint(at, 2), ref mi))
+                {
+                    follower.workL = mi.work.l / S; follower.workR = mi.work.r / S;
+                    follower.workT = -mi.work.t / S; follower.workB = -mi.work.b / S;
+                }
+                var style = model.Current; follower.allowLanding = style.animal != Animal.picture;
+                var was = follower.pos; follower.anim.kin = model.Current.Kin; follower.step(dt, m);
                 if (script == null && follower.cue is Act cue) model.Sound(cue);
-                if (follower.idle < 0.05 || deaf || follower.calm > 30 && follower.anim.act == Act.play) typing = false;     // long over: come back and play
+                if (!model.set.hideTyping || follower.idle < 0.05 || deaf || follower.calm > 30 && follower.anim.act == Act.play) typing = false;     // long over: come back and play
 
-                // The arrow becomes the dot. Asked again now and then, because Windows reloads its pointers when the theme changes.
-                string want = script != null || !model.set.hidePointer || away ? "own" : (model.set.showDot && !typing ? "dot" : "none") + S;
-                if (want != pointer || raise > 2) { if (want == "own") SystemPointer.Restore(); else SystemPointer.Replace(want.StartsWith("dot"), S); pointer = want; }
+                // Hide the cursor independently of its shape. Refresh the scheme fallback after theme changes.
+                bool resting = model.set.hideAfter > 0 && follower.idle >= model.set.hideAfter && !m.left && !m.right && !m.other;
+                string want = resting || script != null || !model.set.hidePointer || away ? "own" : (model.set.showDot && !typing ? "dot" : "none") + S;
+                if (want != pointer || raise > 2)
+                {
+                    if (want == "own") SystemPointer.Restore();
+                    else if (!SystemPointer.Hide()) SystemPointer.Replace(want.StartsWith("dot"), S);
+                    bool visible = SystemPointer.Hidden && want.StartsWith("dot");
+                    if (visible && want != pointer)
+                    {
+                        radius = (int)Math.Ceiling(5 * S) + 1;
+                        SystemPointer.DrawDot(dot.Canvas(radius * 2, radius * 2), S);
+                        dot.Present(at.x - radius, at.y - radius, 1);
+                    }
+                    if (visible != DotVisible) dot.Show(visible);
+                    DotVisible = visible;
+                    pointer = want;
+                }
+                if (DotVisible) dot.Present(at.x - radius, at.y - radius, 1);
                 if (raise > 2) raise = 0;
 
-                fade += ((typing || away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));
+                fade += ((resting || away ? 0 : typing ? model.set.typingOpacity : 1) - fade) * (1 - Math.Exp(-10 * dt));
                 double z = S * k * follower.shrink, x0 = follower.pos.x * S - Rig.OriginX * z, y0 = -follower.pos.y * S + Rig.OriginY * z;
                 int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0), w = (int)Math.Ceiling(Rig.CanvasW * z) + 1, h = (int)Math.Ceiling(Rig.CanvasH * z) + 1;
                 if (fade > 0.01 || script != null)
                 {
-                    var c = win.Canvas(w, h); Still.Live(c, follower.anim, model.Current, (float)z, (float)((left - x0) / z), (float)((y0 - bottom) / z));
+                    var c = win.Canvas(w, h); Still.Live(c, follower.anim, style, (float)z, (float)((left - x0) / z), (float)((y0 - bottom) / z));
                     win.Present(left, bottom - h, fade * model.set.opacity); watch?.Invoke(scripted, c, follower);
                 }
                 else win.Present(left, bottom - h, 0);
                 if (resume) { win.Show(true); win.Raise(); }
+                trail.Step(dt, model.Current, follower, k * follower.shrink, S, script != null ? 1 : fade, model.set.opacity, win);
                 yarn.Step(dt, at, m.left, S); HasYarn = yarn.Present;
 
                 // Napping costs next to nothing: drop the frame rate when little is happening.
-                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving && follower.anim.act != Act.play;
+                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving && follower.anim.act != Act.play && !(follower.anim.act == Act.sleep && follower.anim.nap < 0);
                 if (script != null) Thread.Sleep(8);
-                else if (follower.anim.act == Act.sleep && follower.idle > 45 || fade < 0.01) Thread.Sleep(55);
+                else if (follower.anim.nap > 1.5f && follower.idle > 45 || fade < 0.01) Thread.Sleep(55);
                 else if (quiet) Thread.Sleep(26);
-                else if (Native.DwmFlush() != 0) Thread.Sleep(15);
+                else do if (Native.DwmFlush() != 0) { Thread.Sleep(15); break; } while (clock.Elapsed.TotalSeconds - now < 0.009);      // a 144 Hz screen gets every second frame: it looks the same for half the work
             }
             yarn.Remove();
+            DotVisible = false;
         }
     }
 }
@@ -179,12 +249,20 @@ sealed class Yarn
     public bool Present => win != null;
     public bool Moving => win != null && (grabbed || M.hypot(vx, vy) > 3);
 
+    bool paused;
+    public void SetPaused(bool value)
+    {
+        paused = value;
+        grabbed = false;
+        win?.Show(!paused);
+    }
+
     public void Toss()
     {
         Native.GetCursorPos(out var p); S = Native.Scale(p); gone = false;
         if (win == null) win = new Ball { grab = () => { grabbed = true; vx = vy = 0; }, away = () => gone = true };
         x = lx = p.x; y = ly = p.y; vx = M.random(380, 620) * (M.random(0, 1) < 0.5 ? 1 : -1) * S; vy = M.random(-300, 300) * S;
-        Paint(); win.Show(true); win.Raise();
+        Paint(); if (!paused) { win.Show(true); win.Raise(); }
     }
     public void Remove() { win?.Dispose(); win = null; grabbed = false; }
 

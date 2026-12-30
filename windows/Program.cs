@@ -22,12 +22,14 @@ static class Program
     {
         string After(string flag) { int i = Array.IndexOf(args, flag); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         if (After("--guard") is string pid) return Guard(int.Parse(pid));
-        bool testing = args.Any(a => a.EndsWith("test") || a == "--sheet" || a == "--icon");
+        bool testing = args.Any(a => a.EndsWith("test") || a == "--sheet" || a == "--heroes" || a == "--icon");
         try
         {
-            if (After("--sheet") is string sheet) { Still.Sheet(sheet); Toys.Sheet(Path.ChangeExtension(sheet, null) + "-toys.png"); return 0; }
+            if (After("--sheet") is string sheet) { Still.Sheet(sheet); Toys.Sheet(Path.ChangeExtension(sheet, null) + "-toys.png"); Still.Rodents(Path.ChangeExtension(sheet, null) + "-rodents.png"); return 0; }
+            if (After("--heroes") is string heroes) { Still.Heroes(heroes); return 0; }
             if (After("--icon") is string icon) { Still.Ico(Style.Builtins[0], icon); return 0; }
             if (After("--logictest") is string log) return SelfTest.Logic(log) ? 0 : 1;
+            if (After("--colourtest") is string colours) return ColourPickerTests.Run(colours) ? 0 : 1;
             if (After("--screentest") is string shots) return SelfTest.Screen(shots) ? 0 : 1;
             if (After("--studiotest") is string win) return SelfTest.StudioTest(win) ? 0 : 1;
             return Run(args);
@@ -47,7 +49,9 @@ static class Program
             if (!first) { show.Set(); return 0; }       // already running: just open its window
             AppDomain.CurrentDomain.UnhandledException += (o, e) => SystemPointer.Restore(true);
             AppDomain.CurrentDomain.ProcessExit += (o, e) => SystemPointer.Restore();
-            Process.Start(new ProcessStartInfo(Exe, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
+            int pid = Process.GetCurrentProcess().Id;
+            SystemPointer.VisibilityGuard = new EventWaitHandle(false, EventResetMode.ManualReset, Id + ".Hidden." + pid);
+            Process.Start(new ProcessStartInfo(Exe, "--guard " + pid) { UseShellExecute = false });
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
             var model = new Model(); var overlay = new Overlay(model); tray = new Tray(model, overlay, app);
@@ -64,9 +68,14 @@ static class Program
     /// A second, sleeping copy of the app that gives the arrow back if the first one is killed.
     static int Guard(int pid)
     {
-        try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(); } catch (ArgumentException) { }
-        Thread.Sleep(150);
-        if (!Mutex.TryOpenExisting(Id, out var again)) SystemPointer.Restore(true); else again.Dispose();     // unless it was started anew
+        using (var hidden = new EventWaitHandle(false, EventResetMode.ManualReset, Id + ".Hidden." + pid))
+        {
+            try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(); } catch (ArgumentException) { }
+            Thread.Sleep(150);
+            if (Mutex.TryOpenExisting(Id, out var again)) { again.Dispose(); return 0; }
+            if (hidden.WaitOne(0)) SystemPointer.RecoverVisibility();
+            SystemPointer.Restore(true);
+        }
         return 0;
     }
 
@@ -108,10 +117,19 @@ sealed class Tray : NativeWindow, IDisposable
         Add(Lang.L(model.set.enabled ? "menu.off" : "menu.on"), () => model.Toggle(!model.set.enabled), false, "Ctrl+Alt+Shift+C"); l.Add(new ToolStripSeparator());
         var styles = new ToolStripMenuItem(Lang.L("menu.style")); ((ToolStripDropDownMenu)styles.DropDown).ImageScalingSize = new Size(28, 28);
         foreach (var s in model.All) { string id = s.id; styles.DropDownItems.Add(new ToolStripMenuItem(s.Title.Replace("&", "&&"), Studio.ThumbPicture(s, 56), (o, e) => model.Select(id)) { Checked = id == model.Current.id }); }
-        l.Add(styles);
+        l.Add(styles); l.Add(SizeMenu(model));
         Add(Lang.L(overlay.HasYarn ? "menu.yarnAway" : "menu.yarnThrow"), overlay.ToggleYarn, ok: model.set.enabled);
-        Add(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.Sound(Act.meow); }, model.set.sounds); l.Add(new ToolStripSeparator());
+        Add(Lang.L("menu.sounds"), () => { model.set.sounds = !model.set.sounds; model.SaveSoon(); model.PreviewSound(); }, model.set.sounds);
+        Add(Lang.L("menu.politeSpace"), () => { model.set.politeAvoid = !model.set.politeAvoid; model.SaveSoon(); }, model.set.politeAvoid);
+        l.Add(new ToolStripSeparator());
         Add(Lang.L("menu.customize"), OpenStudio); Add(Lang.L("menu.quit"), app.Shutdown);
+    }
+    /// Nothing is ticked when the slider was set to something else.
+    public static ToolStripMenuItem SizeMenu(Model model)
+    {
+        var sizes = new ToolStripMenuItem(Lang.L("cursor.size"));
+        foreach (var (name, size) in Model.Sizes) sizes.DropDownItems.Add(new ToolStripMenuItem(Lang.L("size." + name), null, (o, e) => model.Resize(size)) { Checked = Math.Abs(model.set.size - size) < 0.5 });
+        return sizes;
     }
     public void OpenStudio()
     {

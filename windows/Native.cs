@@ -28,6 +28,7 @@ static class Native
     [DllImport("user32.dll", SetLastError = true)] public static extern bool UpdateLayeredWindow(IntPtr h, IntPtr screen, ref POINT at, ref SIZE size, IntPtr src, ref POINT from, int key, ref BLEND b, int flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
+    [DllImport("user32.dll")] public static extern uint MsgWaitForMultipleObjectsEx(uint n, IntPtr handles, uint ms, uint wake, uint flags);
     [DllImport("user32.dll")] public static extern bool PeekMessage(out MSG m, IntPtr h, uint a, uint b, uint remove);
     [DllImport("user32.dll")] public static extern bool TranslateMessage(ref MSG m);
     [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref MSG m);
@@ -43,6 +44,7 @@ static class Native
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterRawInputDevices(RAWDEVICE[] d, int n, int size);
     [DllImport("user32.dll")] public static extern int GetRawInputData(IntPtr h, int cmd, byte[] data, ref int size, int header);
+    [DllImport("user32.dll")] public static extern void DisableProcessWindowsGhosting();
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUT l);
     [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREAD g);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -51,6 +53,7 @@ static class Native
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder name, int size);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr h, int index);
@@ -68,13 +71,31 @@ static class Native
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr h, int id, int mods, int key);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
     [DllImport("user32.dll", SetLastError = true)] public static extern int SendInput(int n, MOUSEINPUT[] i, int size);
+    [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr dc, int index);
+    [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out RECT rect, int size);
     [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
     [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
 
-    public static double Scale(POINT p) => GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out var x, out _) == 0 && x > 0 ? x / 96.0 : 1;
+    public static readonly bool Win7OrOlder = Environment.OSVersion.Version < new Version(6, 2);
+    static readonly bool hasShcore = SupportsShcore();
+    static bool SupportsShcore()
+    {
+        try { return GetDpiForMonitor(MonitorFromPoint(default(POINT), 2), 0, out _, out _) >= 0; }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+    }
+    public static double Scale(POINT p)
+    {
+        if (hasShcore) return GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out var x, out _) == 0 && x > 0 ? x / 96.0 : 1;
+        IntPtr dc = GetDC(IntPtr.Zero);                  // Windows 7 has no shcore.dll; use the screen DC's DPI
+        if (dc == IntPtr.Zero) return 1;
+        try { int dpi = GetDeviceCaps(dc, 88); return dpi > 0 ? dpi / 96.0 : 1; }   // 88 = LOGPIXELSX
+        finally { ReleaseDC(IntPtr.Zero, dc); }
+    }
 }
 
 /// How much of the mouse Windows lets us hear right now.
@@ -102,10 +123,49 @@ static class Reach
     }
 }
 
-/// Swaps Windows' arrow for a dot (or for nothing). Text, hand and resize pointers carry meaning, so those stay as they are.
+/// Apply the same dot or transparent image to every standard Windows pointer.
 static class SystemPointer
 {
-    static readonly uint[] Ids = { 32512, 32650 };      // the arrow, and the arrow with a spinner
+    // Browsers supply their own HCURSOR during autoscroll, outside the system scheme.
+    [DllImport("Magnification.dll")] static extern bool MagInitialize();
+    [DllImport("Magnification.dll")] static extern bool MagShowSystemCursor(bool show);
+    [DllImport("Magnification.dll")] static extern bool MagUninitialize();
+    public static volatile bool Hidden;
+    public static System.Threading.EventWaitHandle VisibilityGuard;
+
+    public static void RecoverVisibility()
+    {
+        if (!MagInitialize()) return;
+        try { MagShowSystemCursor(true); }
+        finally { MagUninitialize(); }
+    }
+
+    public static bool Hide()
+    {
+        lock (gate)
+        {
+            if (Hidden) return true;
+            if (changed || (Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess)) return false;
+            try
+            {
+                if (!MagInitialize()) return false;
+                VisibilityGuard?.Set();
+                if (MagShowSystemCursor(false)) return Hidden = true;
+                VisibilityGuard?.Reset();
+                MagUninitialize();
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+    }
+
+    static readonly uint[] Ids = {
+        32512, 32513, 32514, 32515, 32516, // arrow, text, wait, crosshair, up
+        32642, 32643, 32644, 32645, 32646, // diagonal, horizontal, vertical and all-direction sizing
+        32648, 32649, 32650, 32651,        // unavailable, link, starting, help
+        32671, 32672                       // location and person
+    };
     public static readonly IntPtr Arrow = Native.LoadCursor(IntPtr.Zero, (IntPtr)32512), Starting = Native.LoadCursor(IntPtr.Zero, (IntPtr)32650), Wait = Native.LoadCursor(IntPtr.Zero, (IntPtr)32514);
     static readonly object gate = new object(); static bool changed;
 
@@ -117,32 +177,50 @@ static class SystemPointer
             changed = true;
         }
     }
-    public static void Restore(bool force = false) { lock (gate) { if (!changed && !force) return; Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0); changed = false; } }   // reload the user's own set
+    public static void Restore(bool force = false)
+    {
+        lock (gate)
+        {
+            if (Hidden)
+            {
+                if (MagShowSystemCursor(true)) VisibilityGuard?.Reset();
+                MagUninitialize();
+                Hidden = false;
+            }
+            if (changed || force) Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0);
+            changed = false;
+        }
+    }
+
+    public static void DrawDot(Surface s, double scale)
+    {
+        s.Clear();
+        using (var g = System.Drawing.Graphics.FromImage(s.bmp))
+        {
+            float r = 4.5f * (float)scale, m = s.w / 2f; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.FillEllipse(System.Drawing.Brushes.White, m - r, m - r, 2 * r, 2 * r); float q = r - 1.5f * (float)scale;
+            using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(64, 64, 64))) g.FillEllipse(b, m - q, m - q, 2 * q, 2 * q);
+        }
+    }
 
     static IntPtr Make(bool dot, double scale)
     {
         int n = Math.Max(32, Native.GetSystemMetrics(13));
         using (var s = new Surface(n, n))
         {
-            s.Clear();
-            if (dot) using (var g = System.Drawing.Graphics.FromImage(s.bmp))
-                {
-                    float r = 4.5f * (float)scale, m = n / 2f; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    g.FillEllipse(System.Drawing.Brushes.White, m - r, m - r, 2 * r, 2 * r); float q = r - 1.5f * (float)scale;
-                    using (var b = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(64, 64, 64))) g.FillEllipse(b, m - q, m - q, 2 * q, 2 * q);
-                }
+            if (dot) DrawDot(s, scale); else s.Clear();
             var pixels = new byte[n * n * 4]; Marshal.Copy(s.bits, pixels, 0, pixels.Length);
             int row = (n + 15) / 16 * 2; var mask = new byte[row * n]; for (int i = 0; i < mask.Length; i++) mask[i] = 255;
             var info = new Native.ICONINFO { x = n / 2, y = n / 2, mask = Native.CreateBitmap(n, n, 1, 1, mask), color = Native.CreateBitmap(n, n, 1, 32, pixels) };
             var c = Native.CreateIconIndirect(ref info); Native.DeleteObject(info.mask); Native.DeleteObject(info.color); return c;
         }
     }
-    /// What the arrow looks like right now, as a number. For the tests.
-    public static unsafe long Fingerprint()
+    /// What a system pointer looks like right now, as a number. For the tests.
+    public static unsafe long Fingerprint(int id = 32512)
     {
         using (var s = new Surface(64, 64))
         {
-            s.Clear(); Native.DrawIconEx(s.dc, 0, 0, Native.LoadCursor(IntPtr.Zero, (IntPtr)32512), 64, 64, 0, IntPtr.Zero, 3); Native.GdiFlush();
+            s.Clear(); Native.DrawIconEx(s.dc, 0, 0, Native.LoadCursor(IntPtr.Zero, (IntPtr)id), 64, 64, 0, IntPtr.Zero, 3); Native.GdiFlush();
             long h = 17; var p = (uint*)s.bits; for (int i = 0; i < 64 * 64; i++) h = h * 31 + p[i]; return h;
         }
     }

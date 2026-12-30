@@ -15,7 +15,7 @@ final class Follower {
     let anim = Animator()
     var pos = CGPoint(x: 400, y: 400)
     var size: CGFloat = 1                 // points per rig unit
-    var allowSleep = true
+    var allowSleep = true, allowLanding = true
     var toy = Plaything.none              // what it plays with when nothing happens
     private(set) var shrink: CGFloat = 1
     private(set) var idle: Double = 0
@@ -63,13 +63,19 @@ final class Follower {
         let reach: Float = 33
         func paw(_ h: Float) -> CGPoint { let g = projectGround(cos(h) * reach, sin(h) * reach); return CGPoint(x: CGFloat(g.x) * k, y: CGFloat(g.y) * k - 1) }
         let to = CGPoint(x: m.p.x - pos.x, y: m.p.y - pos.y), dist = hypot(to.x, to.y)
-        let tail = trail ?? m.p, pull = CGPoint(x: m.p.x - tail.x, y: m.p.y - tail.y), leash = hypot(pull.x, pull.y), reachLeash = 12 * k
+        let tail = trail ?? m.p, pull = CGPoint(x: m.p.x - tail.x, y: m.p.y - tail.y), leash = hypot(pull.x, pull.y), reachLeash = 8 * k
         trail = tail
-        if leash > reachLeash {
+        var pulled = false
+        if leash > reachLeash + 0.05 {
+            pulled = true
             trail = CGPoint(x: m.p.x - pull.x / leash * reachLeash, y: m.p.y - pull.y / leash * reachLeash)
-            wanted = atan2(Float(pull.y) / 0.62, Float(pull.x))
+            if reversals.count < 2 { wanted = atan2(Float(pull.y) / 0.62, Float(pull.x)) }
+            if idle > 0 { nextStretch = .random(in: 12...17) }
+            idle = 0
+            if calm > 0 { playFrom = .random(in: 11...14); playFor = .random(in: 14...20) }
+            calm = 0
         }
-        else if idle > 0.35, !m.left, act != .fall, act != .purr {
+        else if !pulled, idle > 0.35, !m.left, act != .fall, act != .purr {
             // Settle facing the viewer, so the body never hides what the pointer is on for long.
             wanted = cos(wanted) <= 0 ? -2.35 : -0.8
         }
@@ -103,6 +109,9 @@ final class Follower {
         if !m.left { downAt = nil; dragging = false } else if let d = downAt, hypot(m.p.x - d.x, m.p.y - d.y) > 6 { dragging = true }
         scrollIdle = m.scroll != 0 ? 0 : scrollIdle + dt
         let moving = unit > 26 || err > 9 * k
+        let running = unit > (act == .run ? 190 : 260)
+        // Turning back towards the viewer moves the feet even with the pointer at rest.
+        let movingPointer = moving && (moved > 0 || idle < 0.3)
         if let s = shake {
             if s == .fall { anim.heading = cos(anim.heading) <= 0 ? -2.75 : -0.4; wanted = anim.heading }
             anim.play(s, restart: true); cue = s
@@ -118,10 +127,16 @@ final class Follower {
             if again { anim.step(0.13) }          // already talking: skip the pop-in
         }
         else if act.duration != nil, !anim.finished, !(moving && (act == .stretch || act == .wake) && dist > 70 * k) { }
-        else if scrollIdle < 0.32, abs(m.scroll) > 0 || act == .roll { if act != .roll { cue = .roll }; anim.play(.roll) }
+        else if scrollIdle < 0.32, abs(m.scroll) > 0 || act == .roll {
+            if act != .roll { cue = .roll }
+            anim.play(.roll, restart: anim.landing)
+        }
+        else if act == .roll, allowLanding, !m.busy, !(movingPointer && running), anim.landingTime < 0.36 {
+            anim.land(Float(dt), moving: movingPointer)
+        }
         else if moving {
             if act == .sleep, anim.t > 3, dist < 90 * k { anim.play(.wake) }
-            else { anim.play(unit > (act == .run ? 190 : 260) ? .run : .walk) }
+            else { anim.play(running ? .run : .walk) }
         }
         else if m.busy { anim.play(.loading) }
         else if act == .sleep, idle < 0.1 { anim.play(.wake) }
@@ -137,5 +152,5 @@ final class Follower {
         if m.scroll != 0 { anim.rollSpeed = max(4, min(16, Float(abs(m.scroll)) * 1.1 + 4)) * (m.scroll > 0 ? -1 : 1) }
         anim.step(Float(dt))
     }
-    func jump(to p: CGPoint) { pos = p; last = p }
+    func jump(to p: CGPoint) { pos = p; last = p; trail = p }
 }

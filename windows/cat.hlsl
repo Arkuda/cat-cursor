@@ -20,12 +20,33 @@ float smin(float a, float b, float k) { if (k < .01) return min(a, b); float h =
 float cover(float d, float aa) { return clamp(.5 - d / aa, 0.0, 1.0); }
 float hash(float2 p) { return frac(sin(dot(p, float2(41.3, 289.1))) * 43758.5); }
 
+// The smoky coat away from the head: x how white, y how light the grey is, with soft strands along long fur.
+float2 smoky(int part, float T, float dorsal, float hair) {
+    float m = 1, back = 1;
+    if (part == 0) { m = smoothstep(.02, -.62, dorsal); back = lerp(.82, 1.02, smoothstep(-.05, .40, T)); }
+    else if (part == 1) m = max(smoothstep(.15, -.35, dorsal), smoothstep(.30, .75, T));                      // the white collar behind the head
+    else if (part == 3) m = smoothstep(-.05, .30, T);
+    else if (part == 5) { m = smoothstep(.16, .52, T); back = .84; }
+    else if (part == 9) { m = 0; back = lerp(.78, 1.02, smoothstep(.0, .45, T)); }
+    float flow = part == 9 ? dorsal * 7 + T * 15 : T * 21 + dorsal * 4;
+    return float2(m, back * (1 + hair * .045 * (sin(flow + 1.6 * sin(flow * .37)) + .5 * sin(flow * 2.3 + 1))));
+}
+
+// Fur grain follows the local surface, so it stays attached during a turn.
+float grain(float2 uv) {
+    float2 cell = floor(uv), q = frac(uv);
+    q = q*q*(3-2*q);
+    return lerp(lerp(hash(cell),hash(cell+float2(1,0)),q.x),
+                lerp(hash(cell+float2(0,1)),hash(cell+1),q.x),q.y) - .5;
+}
 float4 shade(float2 at) {
     float s = u.view.x, aa = 1.3 / s;
     float2 p = float2(at.x, u.view.y - at.y) / s;
     int n = int(u.view.z);
     float D = 1e3, best = -1e4, nearest = 1e3, S = 1e3, dh = 1e3, headZ = -1e4, dl = 1e3, legZ = -1e4;
-    float dEar = 1e3, dEar2 = 1e3, contact = 1e3; int win = 0, near = 0; float wt = 0, nt = 0; float3 nrm = float3(0, 0, 1);
+    float runnerZ = -1e4; float3 runnerN = 0;
+    float dEar = 1e3, dEar2 = 1e3, contact = 1e3; int win = 0, near = 0; float wt = 0, nt = 0; float3 nrm = float3(0, 0, 1), side = nrm;
+    float hair = u.p3.z == 7 ? 0 : u.headF.w; float3 mix = float3(0, 0, 0); bool blend = int(u.p1.x) == 13;
     [loop] for (int i = 0; i < n; i++) {
         Prim q = pr[i];
         float d = cone(p, q.a.xy, q.b.xy, q.a.w, q.b.w);
@@ -33,31 +54,49 @@ float4 shade(float2 at) {
         float2 ba = q.b.xy - q.a.xy; float t = clamp(dot(p - q.a.xy, ba) / max(dot(ba, ba), 1e-3), 0.0, 1.0);
         float r = lerp(q.a.w, q.b.w, t), z = lerp(q.a.z, q.b.z, t);
         int part = int(q.info.x);
-        if (d < nearest) { nearest = d; near = i; nt = t; }
-        if (d < 0) {
-            float2 off = p - lerp(q.a.xy, q.b.xy, t); float h = sqrt(max(r * r - dot(off, off), 0.0));
+        bool tuft = part != 8 && q.info.w > 4;                                  // only shapes the edge; its colour comes from the body part beside it
+        float2 off = p - lerp(q.a.xy, q.b.xy, t);
+        if (d < nearest && !tuft) { nearest = d; near = i; nt = t; side = float3(off / max(length(off), .01), 0); }
+        if (d < 0 && !tuft) {
+            float h = sqrt(max(r * r - dot(off, off), 0.0));
             float zz = z + h;
-            if (zz > best) { best = zz; win = i; wt = t; nrm = float3(off, h) / r; }
+            if (zz > best) {
+                runnerZ = best; runnerN = nrm;
+                best = zz; win = i; wt = t; nrm = float3(off,h)/r;
+            } else if (zz > runnerZ) { runnerZ = zz; runnerN = float3(off,h)/r; }
+            if (blend && part <= 7 && part != 2) mix += float3(smoky(part, lerp(q.info.y, q.info.z, t), dot(float3(off, h) / r, q.up.xyz), hair), 1) * exp(zz * .32);       // no seams between body and legs
         }
-        if (part == 2) { if (d < dh) { dh = d; headZ = z; } }
+        if ((part == 2 || part == 13) && !tuft) { if (d < dh) { dh = d; headZ = z; } }
         if ((part == 4 || part == 6) && d > 0 && d < dl) { dl = d; legZ = z; }
         if (part == 8) { if (q.info.w > 0) dEar = min(dEar, d); else dEar2 = min(dEar2, d); }
         // The shadow lies on the ground, so it is as squashed as the ground is.
         float2 gy = float2(1, 2.1); float ds = cone(p * gy, q.sh.xy * gy, q.sh.zw * gy, q.a.w * .85, q.b.w * .85);
         S = smin(S, ds, 6); if (part == 7) contact = min(contact, ds);
     }
-    if (best < -9e3) { win = near; wt = nt; }
+    if (best < -9e3) { win = near; wt = nt; if (hair > 0) nrm = side; }
     Prim w = pr[win];
     int part = int(w.info.x), pat = int(u.p1.x);
     float T = lerp(w.info.y, w.info.z, wt), dorsal = dot(nrm, w.up.xyz);
     float3 vF = u.headF.xyz, vL = u.headL.xyz, vU = u.headU.xyz;
     float2 hq = (p - u.headC.xy) / u.headC.w; float hh = 1 - dot(hq, hq);
     float3 hv = float3(hq, sqrt(max(hh, 0.0)));
+    bool ham = u.p3.z == 7;
+    if (ham && hh <= 0) hv = float3(normalize(hq), 0);                          // markings run on over the cheeks
     float f = dot(hv, vF), l = dot(hv, vL), uu = dot(hv, vU);
-    bool isHead = part == 2 || part == 12;
+    bool isHead = part == 2 || part == 12 || part == 13;
 
+    bool corgi = u.p3.z == 6;
+    if (corgi && best > -9e3 && part != 8 && part != 11)
+        nrm = normalize(lerp(nrm,runnerN,.5*(1-smoothstep(0,5,best-runnerZ))));
+    float fibre = 0;
+    [branch] if (corgi && D < aa) {
+        float2 uv = isHead ? float2(l, uu) : float2(nrm.x, nrm.y) + (w.b.xy-w.a.xy)*wt*.055;
+        if (part == 8) uv = float2(dot(hq,vL.xy),dot(hq,vU.xy));
+        uv.x *= 1.0 - .29 * uv.y;
+        fibre = grain(uv * float2(19,6)) + .55 * grain(uv * float2(38,13)) * saturate(s-.5);
+    }
     float3 col = u.fur.rgb; float m = 0;
-    if (part <= 9 || part == 12) {
+    if (part <= 9 || part >= 12) {
         if (pat == 1) {
             float wv = .04 * sin(dorsal * 5);
             if (part == 0 || part == 1) { float b = abs(frac((T + (part == 1 ? .1 : 0.0) + wv) * 3.4) - .5) * 2; m = smoothstep(0.0, .12, b - lerp(1.02, .60, clamp(dorsal * .75 + .55, 0.0, 1.0))); }
@@ -69,6 +108,45 @@ float4 shade(float2 at) {
                 if (abs(l) > .72) m = max(m, 1 - smoothstep(.03, .06, min(abs(uu - .02), abs(uu + .24))));
                 
             }
+        } else if (pat == 14) {  // Lihua
+            if (part == 2 && hh > 0 && f > 0) {
+                // Three tapered stripes follow the crown, with shorter strokes above the eyes.
+                float2 face = float2(abs(l), uu);
+                float edge = aa / u.headC.w;
+                float bend = max(uu - .44, 0.0);
+                float centre = cone(face, float2(0, .34), float2(0, .96), .012, .10);
+                float side = cone(face - float2(.52 * bend * bend, 0), float2(.19, .46), float2(.26, .94), .012, .085);
+                float brow = .84 * cover(min(centre, side), edge);
+                float cheek = min(cone(face, float2(.60, .02), float2(.96, .22), .065, .018),
+                                  cone(face, float2(.47, -.30), float2(.94, -.10), .018, .066));
+                m = max(brow, cover(cheek, edge));
+                float chin = length((face - float2(.13, -.435)) / float2(.255, .215));
+                col = lerp(col, float3(1, .95, .85), .78 * cover((chin - 1) * .215, edge));
+            } else if (part == 0 || part == 1) {
+                // Feather the tan into the base coat near the chest and belly edges.
+                float belly = 1 - smoothstep(-.88, .18, dorsal);
+                if (part == 1) belly = 1 - smoothstep(-.80, .50, dorsal);
+                float tanAmount = .30 * belly * smoothstep(.12, .90, nrm.z);
+                col = lerp(col, float3(.97, .78, .55), tanAmount);
+                if (part == 0) {
+                    // Project along the torso in 3D so the ribs also wrap around the hips.
+                    float3 axis = w.b.xyz - w.a.xyz;
+                    float along = T + dot(nrm, axis) * lerp(w.a.w, w.b.w, T) / max(dot(axis, axis), .001);
+                    float arc = along * 3.4 + .40 * (1 - dorsal) * (1 - dorsal);
+                    // Vary each stripe by its index so the markings stay fixed during motion.
+                    float stripe = floor(arc);
+                    float rib = abs(arc - stripe - .5 - .09 * sin(stripe * 2.3));
+                    float height = dorsal + .16 * sin(stripe * 2.7 + .8);
+                    float width = .035 + .14 * smoothstep(-.32, .88, height);
+                    float bars = (1 - smoothstep(width - .035, width + .035, rib)) * smoothstep(-.34, .32, height);
+                    m = max(.92 * smoothstep(.76, .93, dorsal), bars);
+                }
+            } else if (part >= 3 && part <= 6) {
+                float band = T + .04 * dorsal;
+                m = 1 - smoothstep(.045, .08, min(abs(band - .29), abs(band - .65)));
+            } else if (part == 9) {
+                m = max(smoothstep(.23, .33, abs(frac(T * 4.5) - .5)), smoothstep(.85, .88, T));
+            }
         } else if (pat == 2) {
             if (part == 0) m = smoothstep(.12, .2, -dorsal - .1);
             if (part == 1) m = smoothstep(.0, .1, -dorsal - .15);
@@ -77,6 +155,22 @@ float4 shade(float2 at) {
             if (part == 9) m = smoothstep(.74, .76, T);
             if (part == 2 && hh > 0 && f > 0) m = max(smoothstep(.0, .06, .50 - length(float2(l * .95, uu + .52))), smoothstep(0.0, .03, .10 - abs(l) - max(0.0, uu) * .12) * step(uu, .7) * step(-.5, uu) * (u.p3.z == 1 ? 0.0 : 1.0));
             if (part == 12) m = step(dorsal, .25);
+            if (u.p3.z == 6) {
+                if (part == 1 || part == 12) m = 1;
+                if (part == 0) m = max(m, smoothstep(.72, .79, T));
+                if (part == 2) {
+                    float blaze = .115 + .34 * smoothstep(.04, .46, -uu) + .06 * smoothstep(.32, .85, uu);
+                    float jaw = -uu - .15 * abs(l) + .035 * fibre;
+                    m = max(smoothstep(.32,.54,jaw), (1-smoothstep(blaze-.04, blaze+.055, abs(l+.025)+.045*fibre))*smoothstep(-.1,.25,f));
+                }
+                if (part == 0) {
+                    float bib = T + .12 * (1-dorsal) + .035 * fibre;
+                    m = max(smoothstep(.83,1.01,bib),smoothstep(.28,.62,-dorsal));
+                }
+                if (part == 4 || part == 6) {
+                    m = smoothstep(.48,.74,T+.035*fibre);
+                }
+            }
         } else if (pat == 3) {
             if (part == 0) m = step(.42, sin(T * 6.5 + 1.2) * .7 + dorsal * .75);
             if (part == 2 && hh > 0) m = step(.0, l * 1.1 + uu * .55 - .28 + .06 * sin(uu * 9));
@@ -95,13 +189,110 @@ float4 shade(float2 at) {
             m = r > .3 ? 1 - smoothstep(.2, .28, length(o - (r - .5) * .3)) : 0;
             if (part == 2 && f > .3 && uu < .25) m = 0;
             if (part == 7) m = 0;
+        } else if (pat == 13) {                                                 // smoky: grey back, white underneath, a dark mask with a white blaze
+            float back = 1;                                                    // how light the grey is here
+            if (part == 9 || (part <= 7 && part != 2)) { float2 c = part < 9 && mix.z > 0 ? mix.xy / mix.z : smoky(part, T, dorsal, hair); m = c.x; back = c.y; }
+            if (part == 8) back = lerp(.80, .62, smoothstep(.10, .55, T));
+            if (part == 2) {
+                back = .80;
+                if (hh > 0) {
+                    float a = abs(l), front = smoothstep(-.15, .35, f);
+                    back = lerp(.80, .74, front * smoothstep(-.35, .25, uu));
+                    back = lerp(back, .50, front * smoothstep(.62, .22, length(float2((a - .42) * .95, uu - .02))));                    // darkest around the eyes
+                    [unroll] for (int k = 0; k < 2; k++) back = lerp(back, .58, front * smoothstep(.09, .02, abs(a - (k == 0 ? .10 : .34) - uu * .08)) * smoothstep(.30, .42, uu) * smoothstep(.98, .80, uu));    // stripes on the forehead
+                    float muzzle = length(float2(a * .92, (uu + .64) * (uu < -.64 ? .7 : 1.0))) - .50, blaze = max(a - lerp(.15, .035, smoothstep(-.2, .42, uu)), max(uu - .42, -.6 - uu));
+                    m = front * smoothstep(.05, -.04, min(muzzle, blaze));
+                    [unroll] for (int j = 0; j < 3; j++) {                      // whiskers, seen where they cross the grey cheeks
+                        float2 q = float2(a, uu) - float2(.34, -.36 - .06 * j), dir = normalize(float2(1, .20 - .26 * j)); float along = dot(q, dir);
+                        m = max(m, front * .8 * cover(abs(cross2(dir, q) + along * along * .10) - .010, aa / u.headC.w) * step(0.0, along) * step(along, .62));
+                    }
+                }
+            }
+            col *= back;
+        } else if (pat == 6 || pat == 7) {                                     // hero suit
+            if (part <= 1 || (part >= 3 && part <= 7)) m = 1;
+            if (part == 2 && hh > 0 && f > 0) {
+                float se = aa / u.headC.w;
+                if (pat == 6) m = cover(max(abs(uu - .03) - .27 + .10 * abs(l) - .05 * smoothstep(.12, .0, abs(l)), abs(l) - .93), se * 1.5);   // eye mask
+                else m = 1 - cover(length(float2(l * .92, uu + .62)) - .46, se * 1.5);                       // hood, open around the mouth
+            } else if (part == 2 && pat == 7) m = 1;
+            if (part == 2 && pat == 6 && hh > 0 && f <= 0) m = 1 - smoothstep(.08, .12, abs(uu - .03));       // the mask's band goes round
+            if (part == 8 && pat == 7) m = 1;
+        } else if (ham && pat >= 8) {
+            // A hamster's head and body are one lump, so its markings are measured on the lump and not bone by bone: how high a
+            // point is and how far from the middle line, once for the head and once for the body, melting into each other.
+            Prim b = pr[0];
+            float3 P = float3(p, best < -9e3 ? lerp(w.a.z, w.b.z, wt) : best), q = (P - u.headC.xyz) / u.headC.w, g = P - b.a.xyz;
+            float hf = dot(q, vF), hl = dot(q, vL), hu = dot(q, vU), away = smoothstep(.85, 1.9, length(q));
+            float3 across = normalize(cross(b.b.xyz - b.a.xyz, b.up.xyz) + float3(1e-4, 0, 0)); if (dot(across, vL) < 0) across = -across;
+            float high = lerp(hu + .30 - .34 * smoothstep(.12, .75, abs(hl)) * smoothstep(.0, .7, hf) + max(0.0, -hf) * .3, dot(g, b.up.xyz) / b.a.w + .12, away);
+            high -= (u.headF.w - .97) * .36 * (1 - away) * smoothstep(.3, .8, hf);      // on a pointed snout the pale fur reaches up to the nose
+            float mid = abs(lerp(hl, dot(g, across) / b.a.w, away));
+            float pale = part == 8 || part == 9 ? 0.0 : part == 4 || part == 6 || part == 7 ? 1.0 : 1 - smoothstep(-.025, .025, high);
+            if (pat == 8) m = pale;
+            else if (pat == 12) {                                              // Roborovski: a pale belly, white eyebrows and no line down the back
+                float brow = 1 - smoothstep(.95, 1.05, length(float2((abs(hl) - .42) / .19, (hu - .40 + abs(hl) * .12) / .115)));
+                m = max(pale, isHead && hf > 0 ? brow : 0.0);
+            } else if (pat == 11) {                                            // piebald: white, with a coloured cap split by a blaze, and broken blotches down the back
+                float along = dot(g, normalize(b.b.xyz - b.a.xyz + float3(0, 0, 1e-4))) / b.a.w, side = dot(g, across) / b.a.w;
+                float cap = smoothstep(-.03, .03, hu + .10 + .05 * sin(hl * 8)) * smoothstep(-.02, .02, abs(hl) - (hf > 0 ? .10 + .16 * smoothstep(.35, -.15, hu) : -1.0)) * (1 - smoothstep(1.02, 1.06, hf));
+                float blot = .34 + .20 * sin(along * 5.2 + side * 1.6 + .6) + .06 * sin(along * 11 + side * 7);
+                float back = smoothstep(-.03, .03, blot - mid) * smoothstep(.2, .3, high);
+                float body = smoothstep(1.15, 1.18, length(q) + .05 * sin(hl * 6)) * (1 - smoothstep(.6, .8, hf));
+                m = part == 8 ? 0.0 : part == 4 || part == 6 || part == 7 || part == 9 ? 1.0 : 1 - lerp(cap, back, body);
+            } else if (pat == 10) {                                              // hooded rat: a coloured head and shoulders, and a line down the back
+                float hood = 1 - smoothstep(1.50, 1.55, length(q) + .07 * sin(hl * 7)), back2 = (1 - smoothstep(.17, .21, mid)) * smoothstep(.2, .3, high);
+                m = part == 8 ? 0.0 : part == 4 || part == 6 || part == 7 || part == 9 ? 1.0 : 1 - max(hood, back2);
+            } else {
+                col = lerp(col, lerp(col, ((float3)(1)), .82), pale);
+                if (part != 8 && part != 9) m = (1 - smoothstep(.10, .13, mid + (hf > 0 ? max(0.0, .45 - hu) * .5 * (1 - away) : 0.0))) * smoothstep(.2, .3, high);
+            }
+        } else if (pat == 10) {
+            float across = dot(nrm, normalize(cross(w.b.xyz - w.a.xyz + float3(0, 0, 1e-4), w.up.xyz) + float3(1e-4, 0, 0)));
+            if (part == 0) m = 1 - max(smoothstep(.70, .74, T + .03 * sin(dorsal * 6)), (1 - smoothstep(.16, .2, abs(across))) * smoothstep(.0, .1, dorsal));
+            if ((part >= 3 && part <= 7) || part == 9) m = 1;
+        } else if (pat == 8 || pat == 9) {                                       // pale belly; with 9 also a dark line down the back
+            // Between two bones there is no surface to ask, so the way out from the nearest one stands in for it.
+            float3 nn = best < -9e3 ? normalize(float3(p - lerp(w.a.xy, w.b.xy, wt), 1e-3)) : nrm; float dn = dot(nn, w.up.xyz);
+            float pale = 0; float3 ax = normalize(w.b.xyz - w.a.xyz + float3(0, 0, 1e-4));
+            float side = dot(nn, normalize(cross(ax, w.up.xyz) + float3(1e-4, 0, 0)));      // 0 on the middle line, 1 on the flank
+            if (part <= 1) pale = smoothstep(.0, .07, .5 * smoothstep(.25, .8, dot(nn, ax)) - dn - .12);
+            if (part >= 3 && part <= 7) pale = part == 5 ? smoothstep(.3, .36, T) : 1;
+            if (part == 9) pale = smoothstep(.74, .76, T);
+            if (part == 12) pale = 1 - smoothstep(-.05, .05, dn);
+            if ((part == 2 && (hh > 0 || ham)) || part == 13) pale = 1 - smoothstep(-.02, .03, uu + .30 - .34 * smoothstep(.12, .75, abs(l)) * (ham ? smoothstep(.0, .6, f) : 1.0) + max(0.0, -f) * .4);
+            if (pat == 8) m = pale;
+            else {
+                col = lerp(col, lerp(col, ((float3)(1)), .82), pale);
+                if (part <= 1) m = (1 - smoothstep(.12, .15, abs(side))) * smoothstep(-.35, -.25, dn) * (1 - pale);
+                if (part == 2 && hh > 0) m = (1 - smoothstep(.10, .13, abs(l) + (f < 0 ? 0.0 : max(0.0, .45 - uu) * .5))) * step(f < 0 ? -.8 : .0, uu);
+                if (part == 9) m = 1 - pale;
+            }
         }
         col = lerp(col, u.fur2.rgb, clamp(m, 0.0, 1.0));
-        if (u.p3.z == 1 && part == 7) col = u.inner.rgb;                       // fox socks
-        if (u.p3.z == 3 && part == 12) col = u.fur2.rgb;                       // bear muzzle
+        if (pat == 6 || pat == 7) {                                            // boots and belt in the cape's colour
+            float ac = part == 7 ? 1.0 : (part == 4 || part == 6) ? smoothstep(.70, .74, T) : part == 0 ? 1 - smoothstep(.055, .075, abs(T - .30)) : 0.0;
+            col = lerp(col, u.acc.rgb, ac);
+        }
+        if (u.p3.z == 1 && part == 7 && pat < 6) col = u.inner.rgb;                       // fox socks
+        if (u.p3.z == 6 && u.p3.w == 1 && (part == 0 || part == 3)) {
+            float hem = part == 0 ? .2 + T * .61 : .7 - T * .55;
+            float3 knit = u.acc.rgb * (.86 + .14 * saturate(nrm.y + .6));
+            col = lerp(col, knit, smoothstep(.14, .18, hem) * (1 - smoothstep(.78, .84, hem)));
+            col = lerp(col, u.fur2.rgb, 1 - smoothstep(.012, .03, abs(hem - .27)));
+        }
+        if (ham && part == 7) col = lerp(u.inner.rgb, ((float3)(1)), .55);     // a hint of pink under the fur
+        if (ham && ((part == 9 && u.headL.w > 0) || (part == 7 && u.p3.w == 2))) col = u.inner.rgb;   // bare pink tail and paws
+        if (u.p3.z == 3 && part == 12 && pat != 9 && pat != 10) col = u.fur2.rgb;                       // bear muzzle
+        if (hair > 0 && !blend && (part <= 1 || part == 3 || part == 5 || part == 9)) col *= smoky(part, T, dorsal, hair).y / smoky(part, T, dorsal, 0).y;      // long fur on other coats
         if (part == 8 && u.p3.z != 4) {                                        // inside of the ear
-            float d = w.info.w > 0 ? dEar : dEar2, low = u.p3.z == 3 ? 1.0 : smoothstep(.12, .5, T);
-            col = lerp(col, u.inner.rgb, cover(d + 2.9, aa * 2) * smoothstep(.15, .4, vF.z) * low);
+            float d = w.info.w > 0 ? dEar : dEar2, low = u.p3.z == 3 || ham ? 1.0 : smoothstep(.12, .5, T);
+            if (corgi) {
+                float height = dot(hq,vU.xy);
+                float cavity = smoothstep(.42,.92,height)*(1-smoothstep(-4.7,-1.6,d+.5*fibre));
+                col = lerp(col,u.inner.rgb,cavity*smoothstep(.05,.44,vF.z));
+                col += float3(.12,.065,.03)*smoothstep(1.05,1.55,height);
+            } else col = lerp(col, u.inner.rgb, cover(d + 2.9, aa * 2) * smoothstep(.15, .4, vF.z) * low);
         }
     } else if (part == 10) col = u.acc.rgb * lerp(.86, 1.0, clamp(nrm.y + .7, 0.0, 1.0));
     else if (part == 11) col = float3(.985, .98, .96) * lerp(.9, 1.0, clamp(nrm.y + .8, 0.0, 1.0));
@@ -110,9 +301,32 @@ float4 shade(float2 at) {
     // Gently darker towards the ground, which gives light coats some volume
     col *= lerp(float3(.945, .925, .90), ((float3)(1)), smoothstep(-3.0, -.6, (p.y - u.headC.y) / u.headC.w));
 
+    [branch] if (corgi) {
+        float3 normal = part == 2 ? normalize(lerp(nrm, hv, .68)) : nrm;
+        if (part == 8) normal = float3(-.18,.22,.85);
+        float light = saturate(dot(normal, float3(-.43,.69,.58))*.5+.5);
+        float edge = pow(saturate(1-normal.z), 3);
+        col *= lerp(float3(.69,.57,.51),float3(1.12,1.08,1.03),light);
+        col += float3(.12,.085,.052)*edge + fibre*(part == 10 ? .035 : .062);
+        if (part == 8) {
+            float hollow = smoothstep(.46,.92,dot(hq,vU.xy)) * smoothstep(.25,.75,vF.z);
+            col *= 1 - .25*hollow*(1-smoothstep(-6,-2,nearest));
+            col += float3(.13,.065,.045)*hollow*saturate(nrm.y+.4);
+        }
+        if (part == 2) {
+            float socket = length(float2(abs(l)-.43,uu-.035));
+            col *= 1-.25*(1-smoothstep(.18,.36,socket));
+            float brow = length(float2((abs(l)-.47)*.72,uu-.32));
+            col = lerp(col, u.fur2.rgb, .32*(1-smoothstep(.02,.18,brow))*smoothstep(.2,.7,f));
+        }
+        if (part == 1 || part == 0 || part == 3)
+            col *= 1 - .21*(1-smoothstep(0,7,dh))*smoothstep(-5,8,headZ-best);
+        if (part == 10) col += .055*sin(T*12+normal.x*4)*saturate(normal.z);
+        if (part == 11 && u.p3.w == 3) col = lerp(col, float3(1,.975,.935),.32);
+    }
     // Soft crease where the head or a leg overlaps the body
-    if (!isHead && part != 8 && part < 10 && headZ > best && dh > 0) col = lerp(col, u.lineC.rgb, cover(abs(dh - .5) - .3, aa) * .85 * smoothstep(.12, .4, vF.z) * smoothstep(-.35, .75, dot(normalize(p - u.headC.xy), normalize(float2(-vF.x, -.45)))));
-    if (part < 8 && !isHead && legZ + 2 > best && dl < 2) col = lerp(col, u.lineC.rgb, cover(abs(dl - .4) - .25, aa) * .55);
+    if (!corgi && !ham && !isHead && part != 8 && part < 10 && headZ > best && dh > 0) col = lerp(col, u.lineC.rgb, cover(abs(dh - .5) - .3, aa) * .85 * smoothstep(.12, .4, vF.z) * smoothstep(-.35, .75, dot(normalize(p - u.headC.xy), normalize(float2(-vF.x, -.45)))));
+    if (!corgi && part < 8 && !isHead && legZ + 2 > best && dl < 2) col = lerp(col, u.lineC.rgb, cover(abs(dl - .4) - .25, aa) * .55);
 
     // Face
     if (isHead && hh > 0 && f > 0) {
@@ -125,6 +339,14 @@ float4 shade(float2 at) {
                 float2 g = float2(e.x, e.y / lerp(.4, 1.0, open)); float r = length(g);
                 col = lerp(col, u.eye.rgb, cover(r - 1, fw));
                 col = lerp(col, u.pupil.rgb, cover(r - u.p3.y, fw));
+                if (corgi) {
+                    float3 iris = lerp(u.eye.rgb, float3(.54,.30,.13), saturate(-g.y)*.85);
+                    float3 glass = lerp(iris,u.pupil.rgb,cover(r-.72*u.p3.y,fw));
+                    glass = lerp(glass,float3(.056,.038,.033),smoothstep(.81,1,r));
+                    glass += float3(.17,.21,.26)*smoothstep(.04,.72,g.y);
+                    glass += .6*cover(length(g-float2(.32,-.28))-.095,fw);
+                    col = lerp(col,glass,cover(r-1,fw));
+                }
                 float gl = u.p3.y > .8 ? .24 : .15;                              // a glint, on the same side in both eyes
                 col = lerp(col, ((float3)(1)), cover(length(g - float2(-.24, .30)) - gl, fw));
             } else if (mode == 3) {
@@ -140,7 +362,15 @@ float4 shade(float2 at) {
             }
         }
         float fa = aa / u.headC.w * 1.2;
-        if (u.p2.x > .03) {                                                     // open mouth
+        if (ham && u.p2.x > .03) {                                              // a rodent's mouth. 1 is a squeak, 2 a yawn
+            float k = u.p2.x; float2 r = float2(.12 + .075 * k, .15 * k), g = float2(l, uu + .34 + r.y);
+            float2 n = abs(g / r); float mth = (pow(pow(n.x, 3.0) + pow(n.y, 3.0), 1 / 3.0) - 1) * min(r.x, r.y), inn = mth + .02;      // squarish, to hold the teeth
+            col = lerp(col, float3(.60, .12, .17), cover(mth, fa));
+            col = lerp(col, float3(.88, .38, .42), cover(max(inn, (length((g + float2(0, r.y * .5)) / float2(r.x * .74, r.y * .5)) - 1) * .1), fa));
+            // Two long lower teeth stand up from the jaw. The upper pair is short and wide.
+            float low = max(abs(abs(l) - .024 - .015 * k) - .018 - .013 * k, g.y - r.y * .12), top = max(abs(abs(l) - .030 - .012 * k) - .022 - .011 * k, r.y * .62 - g.y);
+            col = lerp(col, float3(1, .96, .84), cover(max(min(low, top), inn), fa) * step(.35, k));
+        } else if (u.p2.x > .03) {                                                     // open mouth
             float k = u.p2.x; float2 g = float2(l, uu + .42);
             float mth = max(length(g / float2(.20, .30 * k)) - 1, (g.y - .12 * k) / .2) * .2;
             col = lerp(col, float3(.66, .13, .18), cover(mth, fa));
@@ -156,11 +386,23 @@ float4 shade(float2 at) {
             col = lerp(col, sc, cover(length(g - c) - .036, fa) * lerp(.15, 1.0, on * on) * step(r, .3));
         }
     }
-    if ((u.p2.z > 0 || u.p3.z == 1 || u.p3.z == 4) && isHead && vF.z > -.25) { // nose, sits on the muzzle tip
-        float reach = u.p3.z == 1 ? 1.34 : (u.p3.z == 4 ? 1.36 : (u.p3.z == 3 ? 1.12 : .97));
+    if ((u.p2.z > 0 || u.p3.z == 1 || u.p3.z == 4 || u.p3.z == 6) && isHead && vF.z > -.25) { // nose, sits on the muzzle tip
+        float reach = u.p3.z == 1 ? 1.34 : (u.p3.z == 6 ? 1.26 : u.p3.z == 4 ? 1.36 : (u.p3.z == 3 ? 1.12 : ham ? u.headF.w : .97)); bool dark = reach > 1.05 && !ham;
         float2 c = u.headC.xy + (vF.xy * reach - vU.xy * (reach > 1.05 ? .24 : .26)) * u.headC.w;
-        float2 g = (p - c) / u.headC.w; float3 nc = reach > 1.05 ? float3(.1, .07, .07) : float3(.93, .50, .55);
-        float w2 = (reach > 1.05 ? .15 : .085) * max(.55, abs(vF.z)), h2 = reach > 1.05 ? .11 : .06;
+        float2 g = (p - c) / u.headC.w; float3 nc = dark ? float3(.1, .07, .07) : float3(.93, .50, .55);
+        float w2 = (dark ? .15 : .085) * max(.55, abs(vF.z)), h2 = dark ? .11 : .06;
+        if (u.p3.z == 6) { w2 *= 1.52; h2 *= 1.53;
+            float2 nose = g/float2(w2,h2);
+            w2 *= 1+.18*clamp(nose.y,-1,1);
+            nc = float3(.083,.069,.074)+.14*smoothstep(-.1,.85,nose.y);
+            nc += .21*(1-smoothstep(.0,.47,length((nose-float2(-.14,.52))*float2(.66,1.7))));
+            nc *= .28+.72*smoothstep(.11,.29,length(float2(abs(nose.x)-.48,nose.y+.17)));
+            if (u.p2.x < .03 && vF.z > .35) {
+                float2 mouth = float2(dot(g,vL.xy)/max(.5,length(vL.xy)),dot(g,vU.xy));
+                float smile = abs(mouth.y+.225-1.45*mouth.x*mouth.x);
+                float stroke = min(max(smile,abs(mouth.x)-.188),max(abs(mouth.x),abs(mouth.y+.17)-.08));
+                col = lerp(col,float3(.24,.13,.10),.74*cover(stroke-.014,aa/u.headC.w));
+            } }
         col = lerp(col, nc, cover((length(g / float2(w2, h2)) - 1) * h2, aa / u.headC.w));
     }
 
@@ -175,6 +417,8 @@ float4 shade(float2 at) {
 // Coat markings have hard edges, so pixels where the colour changes are drawn from four samples.
 float4 fs(float4 pos : SV_Position) : SV_Target {
     float4 c = shade(pos.xy); float3 e = fwidth(c.rgb);
-    if (max(e.x, max(e.y, e.z)) < .06) return c;
-    return (shade(pos.xy + float2(-.125, -.375)) + shade(pos.xy + float2(.375, -.125)) + shade(pos.xy + float2(-.375, .125)) + shade(pos.xy + float2(.125, .375))) * .25;
+    if (max(e.x, max(e.y, e.z)) < (u.p3.z == 6 ? .034 : .06) && (u.p3.z != 6 || fwidth(c.a) <= .02)) return c;
+    // A loop, because written out the compiler needs four times as long.
+    float4 sum = 0; [loop] for (int i = 0; i < 4; i++) sum += shade(pos.xy + (i == 0 ? float2(-.125, -.375) : i == 1 ? float2(.375, -.125) : i == 2 ? float2(-.375, .125) : float2(.125, .375)));
+    return sum * .25;
 }

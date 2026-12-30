@@ -36,8 +36,56 @@ enum SelfTest {
         f = fresh(); check("middle click", run(0.1, f) { _, i in var m = at(500, 500); m.otherClicks = i == 2 ? 1 : 0; return m }.contains(.bothPaws))
         f = fresh(); check("drag", run(0.5, f) { t, i in var m = at(500 + 100 * t, 500); m.left = true; m.leftClicks = i == 0 ? 1 : 0; return m }.contains(.drag))
         _ = run(1, f) { _, _ in at(550, 500) }; check("drag ends", f.anim.act == .idle, f.anim.act.rawValue)
-        f = fresh(); check("scroll rolls", run(0.4, f) { _, _ in var m = at(500, 500); m.scroll = 4; return m }.contains(.roll))
-        _ = run(1, f) { _, _ in at(500, 500) }; check("roll ends", f.anim.act == .idle, f.anim.act.rawValue)
+        func wheel(_ delta: CGFloat) -> MouseSample { var m = at(500, 500); m.scroll = delta; return m }
+        f = fresh(); var landings = 0, rollCues = 0; var crouch: Float = 0
+        // Reverse halfway through a continuous scroll, then leave the pointer still for one second.
+        for frame in -23...60 {
+            let before = f.anim.landingTime
+            f.step(1 / 60, wheel(frame <= -12 ? 4 : frame <= 0 ? -4 : 0))
+            if f.cue == .roll { rollCues += 1 }
+            if before < 0 && f.anim.landingTime >= 0 { landings += 1 }
+            let p = f.anim.pose
+            if frame == 18 { check("scroll rolls until the wheel settles", f.anim.act == .roll && landings == 0) }
+            if frame == 26 { check("no burst in midair", p.lift > 0 && !Effects.active(f.anim)) }
+            if frame == 29 {
+                let grounded = [p.fl, p.fr, p.hl, p.hr].allSatisfy { abs($0.z - 5) < 0.5 }
+                check("burst at four-paw contact", Effects.active(f.anim) && grounded && p.lift == 0 && abs(wrapAngle(p.rollY)) < 0.01)
+            }
+            if frame == 32 { crouch = p.chest.z; check("lands with paws spread", p.fl.y - p.fr.y > 14 && p.hl.y - p.hr.y > 15) }
+            if frame == 42 { check("rebounds after landing", f.anim.landingTime > 0 && p.chest.z > crouch + 1) }
+        }
+        check("one landing and sound across scroll reversal", landings == 1 && rollCues == 1)
+        check("roll ends", f.anim.act == .idle && !f.anim.landing && !Effects.active(f.anim), f.anim.act.rawValue)
+        func afterScroll(_ allow: Bool = true) -> Follower { let q = fresh(); q.allowLanding = allow; q.step(1 / 60, wheel(4)); _ = run(0.55, q) { _, _ in at(500, 500) }; return q }
+        f = afterScroll(false); check("stickers skip landing", f.anim.act == .idle && f.anim.landingTime < 0)
+        f = afterScroll(); check("single wheel tick lands", f.anim.act == .roll && f.anim.landingTime > 0)
+        f.step(1 / 60, wheel(-4)); check("scroll resumes during landing", f.anim.act == .roll && f.anim.landingTime < 0)
+        // Same wheel gesture in eight directions, with a walk or a run already in progress.
+        for dir in 0..<8 { for fast in [false, true] {
+            let angle = CGFloat(dir) * .pi / 4
+            f = fresh(); var burst = false, runFrame = -1; var low: Float = 100
+            for frame in -20...48 {
+                let d = CGFloat(frame + 20) * (fast ? 6 : 1.5)
+                var m = at(500 + d * cos(angle), 500 + d * sin(angle))
+                if frame <= 0 { m.scroll = dir % 2 == 0 ? 4 : -4 }
+                f.step(1 / 60, m)
+                if f.anim.act == .run && runFrame < 0 { runFrame = frame }
+                if Effects.active(f.anim) { burst = true; low = min(low, f.anim.pose.chest.z) }
+            }
+            if fast { check("roll straight into run at \(dir * 45) degrees", runFrame == 20 && !burst) }
+            else { check("light landing into walk at \(dir * 45) degrees", burst && low > crouch + 1 && low < 34 && f.anim.act == .walk && !Effects.active(f.anim)) }
+        } }
+        f = fresh(); f.size = 0.4; f.step(1 / 120, wheel(4))
+        for i in 1...90 { f.step(1 / 120, at(500 + CGFloat(i) * 0.4, 500)) }
+        check("subpixel motion gets the shorter landing", f.anim.act == .walk)
+        f = fresh(); f.step(1 / 60, wheel(4)); _ = run(0.4, f) { _, _ in at(500, 500) }
+        f.step(1 / 60, at(700, 500)); check("sprint in midair skips the burst", f.anim.act == .run && !Effects.active(f.anim))
+        f = afterScroll(); f.step(1 / 60, at(700, 500))
+        check("sprint after contact keeps the burst briefly", f.anim.act == .run && !f.anim.landing && Effects.active(f.anim))
+        _ = run(0.1, f) { t, _ in at(700 + 400 * t, 500) }; check("burst fades while running", !Effects.active(f.anim))
+        f = afterScroll(); f.allowLanding = false; f.step(1 / 60, at(500, 500))
+        check("switching to a sticker clears the landing", !f.anim.landing && !Effects.active(f.anim))
+        f = afterScroll(); var click = at(500, 500); click.leftClicks = 1; f.step(1 / 60, click); check("click interrupts landing", f.anim.act == .leftPaw && f.anim.landingTime < 0)
         f = fresh(); check("volume talks", run(0.1, f) { _, i in var m = at(500, 500); m.volume = i == 1 ? 0.5 : nil; return m }.contains(.meow))
         f = fresh(); check("busy waits", run(0.2, f) { _, _ in var m = at(500, 500); m.busy = true; return m }.contains(.loading))
         f = fresh(); var s = run(1.6, f) { t, _ in at(500 + 35 * CGFloat(sin(t * 2 * .pi * 3)), 500) }; check("gentle shake purrs", s.contains(.purr) && !s.contains(.fall))
@@ -76,27 +124,36 @@ enum SelfTest {
         check("hard shake sounds once", cues(1.6) { t, _ in at(500 + 150 * CGFloat(sin(t * 2 * .pi * 4)), 500) } == [.fall])
         check("moving and resting are silent", cues(60) { t, _ in at(500 + min(400, 300 * t), 500) }.isEmpty)
         let broken = Sounds.shared.broken(); check("every sound file plays", broken.isEmpty, broken.joined(separator: " "))
+        check("every sound has a switch", Act.allCases.allSatisfy { a in Sounds.name(a, .cat).map { SoundKind.of($0) != nil } ?? true } && SoundKind.allCases.allSatisfy { $0.label != "sound.\($0.rawValue)" })
         for _ in 0..<200 { let r = Style.random(); if (try? JSONDecoder().decode(Style.self, from: JSONEncoder().encode(r))) != r { check("style round trip", false) } }
         f = fresh(); _ = run(0.6, f) { _, _ in at(900, 500) }; _ = run(1.5, f) { _, _ in at(900, 500) }
         check("turns back to face you", abs(wrapAngle(f.anim.heading + 0.8)) < 0.1, "\(f.anim.heading)")
         if ProcessInfo.processInfo.environment["CATCURSOR_DIR"] != nil {
-            let q = Model(), was = (q.sounds, q.soundVolume); q.sounds = false; q.soundVolume = 0.3
-            check("sound settings are remembered", { let r = Model(); return !r.sounds && r.soundVolume == 0.3 }()); (q.sounds, q.soundVolume) = was
+            let q = Model(), was = (q.sounds, q.soundVolume, q.mutedSounds); q.sounds = false; q.soundVolume = 0.3; q.setSound(.purr, false); q.setSound(.click, true)
+            check("sound settings are remembered", { let r = Model(); return !r.sounds && r.soundVolume == 0.3 && !r.soundOn(.purr) && r.soundOn(.click) }()); (q.sounds, q.soundVolume, q.mutedSounds) = was
+            let wasShot = q.hideInScreenshots; q.hideInScreenshots = true
+            check("screenshot setting is remembered", Model().hideInScreenshots); q.hideInScreenshots = wasShot
             let a = Model(); a.selected = "marmalade"; a.edit { $0.fur = "3366FF" }; a.edit { $0.name = "Blue" }
             check("editing a built-in makes one copy", a.custom.count == 1 && a.current.name == "Blue" && Style.builtins[1].fur == "F08C2E")
             a.save(); let b = Model(); check("custom style survives a restart", b.custom == a.custom && b.current == a.current)
             b.remove(b.current); check("delete falls back to Midnight", b.custom.isEmpty && b.current.id == "midnight")
+            b.selected = "lihua"
+            check("Lihua has its own coat", b.current.id == "lihua" && b.current.isBuiltin && b.current.animal == .cat && b.current.coat == .lihua)
+            var copy = b.current
+            check("Lihua saves as a tabby for older apps", copy.pattern == .tabby && (try? JSONDecoder().decode(Style.self, from: JSONEncoder().encode(copy)))?.coat == .lihua)
+            copy.coat = .tabby
+            check("ordinary tabby clears Lihua markings", copy.coat == .tabby && copy.tabbyVariant == nil)
         }
         if let en = Lang.english {     // only inside the finished app, where the language files are
-            let ids = Lang.all.filter { $0.file == nil }.map(\.id); check("ships five languages", Set(ids).isSuperset(of: ["en", "zh-Hans", "fr", "ja", "es"]), "\(ids)")
+            let ids = Lang.all.filter { $0.file == nil }.map(\.id); check("ships six languages", Set(ids).isSuperset(of: ["en", "zh-Hans", "fr", "ja", "es", "ko"]), "\(ids)")
             for l in Lang.all where l.file == nil && l.id != "en" { let gone = en.texts.keys.filter { Language.base($0) == $0 && l.texts[$0] == nil }; check("\(l.name) is complete", gone.isEmpty, gone.joined(separator: " ")) }
             var missing: [String] = []; func need(_ k: String) { if en.texts[k] == nil { missing.append(k) } }
             Act.allCases.forEach { need("move.\($0.rawValue)") }; Plaything.allCases.forEach { need("toy.\($0.rawValue)") }; Animal.allCases.forEach { need("animal.\($0.rawValue)") }; Pattern.allCases.forEach { need("pattern.\($0)") }; Accessory.allCases.forEach { need("wear.\($0.rawValue)") }; Power.allCases.forEach { need("power.\($0.rawValue)") }; Style.builtins.forEach { need("style.\($0.id)") }
             check("every move and style has a text", missing.isEmpty, missing.joined(separator: " "))
             Lang.use("en"); check("English stays as it was", Style.builtins.allSatisfy { $0.title == $0.name && $0.says == $0.word } && Animal.cat.label == "Cat" && L("menu.off") == "Turn Off" && L("cursor.login") == "Open when I log in")
             func finds(_ w: [String]) -> String? { Lang.match(w)?.id }
-            check("follows the computer", finds(["fr-CA"]) == "fr" && finds(["zh-CN"]) == "zh-Hans" && finds(["zh-Hans-SG"]) == "zh-Hans" && finds(["es_MX"]) == "es" && finds(["ja"]) == "ja" && finds(["xx", "ja-JP"]) == "ja" && finds(["en-GB", "fr"]) == "en")
-            check("Traditional Chinese readers don't get Simplified", finds(["zh-Hant-TW"]) == nil && finds(["zh-HK"]) == nil)
+            check("follows the computer", finds(["fr-CA"]) == "fr" && finds(["zh-CN"]) == "zh-Hans" && finds(["zh-Hans-SG"]) == "zh-Hans" && finds(["es_MX"]) == "es" && finds(["ja"]) == "ja" && finds(["ko-KR"]) == "ko" && finds(["xx", "ja-JP"]) == "ja" && finds(["en-GB", "fr"]) == "en")
+            check("Traditional Chinese readers don't get Simplified", finds(["zh-Hant-TW"]) == "zh-Hant" && finds(["zh-HK"]) == "zh-Hant")
             Lang.use("fr"); var mine = Style.builtins[8]; let shown = mine.title; mine.id = "X"; mine.name = "Bear"; mine.word = "Hello"
             check("built-in styles are translated, own names and words are not", shown == "Ours" && mine.title == "Bear" && mine.says == "Hello" && Style.builtins[8].says == "GROAR !")
             check("a copy of a copy keeps its name", Model.copyName("Ours") == "Ours à moi" && Model.copyName("Ours à moi") == "Ours à moi")
@@ -120,6 +177,16 @@ enum SelfTest {
             }
             Lang.use("en")
         }
+        // Issue #1: slow pointer move turns the cat to face the direction of travel instead of sliding sideways/backwards
+        for v in [25.0, 45.0] {
+            f = fresh()
+            _ = run(0.4, f) { t, _ in at(500 + 300 * CGFloat(t), 500 + 300 * CGFloat(t)) } // fast up-right
+            let start = CGPoint(x: 620, y: 620), invSqrt2 = CGFloat(1 / sqrt(2.0))
+            _ = run(1.5, f) { t, _ in at(start.x - CGFloat(v * t) * invSqrt2, start.y - CGFloat(v * t) * invSqrt2) } // slow down-left
+            let target = atan2(Float(-invSqrt2) / 0.62, Float(-invSqrt2))
+            let errDeg = abs(wrapAngle(f.anim.heading - target)) * 180 / .pi
+            check("slow move down-left at \(Int(v)) pt/s turns properly", errDeg < 25 && f.idle < 0.35, "err \(String(format: "%.1f", errDeg))°, idle \(String(format: "%.2f", f.idle))")
+        }
         // Heroes
         check("six heroes", Style.builtins.filter { $0.power != .none }.count == 6)
         let old = #"{"pattern":1,"name":"Old","accent":"E5B437","accessory":"collar","fluff":1,"outline":"FAFAF7","ears":1,"word":"MEOW!","head":1,"emoji":"🐸","pupil":"15181C","eye":"F2D24B","accessoryColor":"D8392F","animal":"cat","eyeSize":1,"outlineWidth":1,"fur2":"59626F","pupilSize":0.8,"inner":"C8A3A6","nose":true,"chub":1,"tail":1,"id":"OLD","fur":"8E97A3"}"#
@@ -132,6 +199,56 @@ enum SelfTest {
             check("\(s.name): trail and tap", hero ? trail > 15 && most > 3 : trail == 0 && most == 0, "trail \(trail), tap \(most), slowest \(String(format: "%.2f", slow * 1000)) ms")
             go(45) { _, _ in at(500, 500) }; check("\(s.name): nothing left while asleep", p.empty)
             _ = trail
+        }
+        // Invisible overlay should stop drawing and drop frame rate.
+        if ProcessInfo.processInfo.environment["CATCURSOR_DIR"] != nil {
+            let m = Model()
+            m.selected = "midnight"; m.hideTyping = true; m.hidePointer = true; m.showDot = true; m.opacity = 1; m.toy = .yarn; m.naps = true
+            let o = Overlay(); o.model = m; o.follower.jump(to: CGPoint(x: 500, y: 500))
+            defer { o.yarn.remove(); o.power.hide() }
+            var draws = 0, fps: Float = 0
+            func tick(_ secs: Double, _ g: (Int) -> MouseSample) {
+                for i in 0..<Int(secs * 60) { fps = o.step(1 / 60, g(i)) { _, _ in draws += 1 } }
+            }
+            tick(0.5) { _ in at(500, 500) }
+            draws = 0; tick(0.1) { i in var s = at(500, 500); s.typed = i == 0; return s }
+            check("keeps rendering during fade-out", draws == 6 && o.win.alphaValue > 0.01, "draws \(draws), alpha \(o.win.alphaValue)")
+            tick(0.8) { i in var s = at(500, 500); s.typed = i % 15 == 0; return s }
+            draws = 0; tick(1.0) { i in var s = at(500, 500); s.typed = i % 15 == 0; return s }
+            check("skips rendering once faded out while typing", draws == 0 && o.win.alphaValue == 0, "draws \(draws), alpha \(o.win.alphaValue)")
+            check("drops to 15 fps while hidden and idle", fps == 15, "fps \(fps)")
+            check("hides dot window while typing", o.dotWin.alphaValue == 0, "alpha \(o.dotWin.alphaValue)")
+            draws = 0; fps = o.step(1 / 60, at(560, 520)) { _, _ in draws += 1 }
+            check("resumes rendering immediately on mouse move", draws == 1 && o.win.alphaValue > 0.01 && fps == 60, "draws \(draws), alpha \(o.win.alphaValue), fps \(fps)")
+            check("repositions and shows dot on mouse move", o.dotWin.alphaValue == 1 && o.dotWin.frame.origin == CGPoint(x: 560 - 48, y: 520 - 48))
+
+            tick(0.5) { _ in at(560, 520) }
+            tick(1.0) { i in var s = at(560, 520); s.typed = i % 15 == 0; return s }
+            o.yarn.toss(from: CGPoint(x: 560, y: 520))
+            draws = 0; fps = o.step(1 / 60, at(560, 520)) { _, _ in draws += 1 }
+            check("keeps 60 fps while yarn moves even when cat is hidden", draws == 0 && fps == 60, "draws \(draws), fps \(fps)")
+            o.yarn.remove()
+
+            // Stops typing long enough: stays hidden until play starts past calm > 30, then resumes rendering.
+            draws = 0; var woke = false
+            for _ in 0..<(50 * 60) {
+                fps = o.step(1 / 60, at(560, 520)) { _, _ in draws += 1 }
+                if o.follower.calm > 30, o.follower.anim.act == .play { woke = true; break }
+            }
+            check("resumes rendering when waking up to play after typing", woke && draws == 1 && o.win.alphaValue > 0.01, "woke \(woke), draws \(draws), alpha \(o.win.alphaValue)")
+
+            // Superhero power layer also hides and stops drawing once faded out while sparks remain.
+            m.selected = "frostbun"; m.toy = .none; m.naps = false
+            _ = o.step(1 / 60, at(500, 500)) { _, _ in }
+            tick(0.5) { _ in at(500, 500) }
+            var spawned = false
+            for _ in 0..<(3 * 60) {
+                _ = o.step(1 / 60, at(500, 500)) { _, _ in }
+                if !o.power.powers.empty && o.power.showing { spawned = true; break }
+            }
+            tick(0.6) { i in var s = at(500, 500); s.typed = i == 0; return s }
+            check("hides superhero power layer once invisible", spawned && !o.power.powers.empty && !o.power.showing, "spawned \(spawned), empty \(o.power.powers.empty), showing \(o.power.showing)")
+            o.power.hide()
         }
         return ok
     }
@@ -190,7 +307,9 @@ enum SelfTest {
             } }
             m.selected = "frog"; shot(Studio(model: m, tab: 2), "\(l.id)-emoji", CGSize(width: 940, height: 730))
             for (k, id) in [(Look.yarn, "marmalade"), (.parts, "midnight")] { m.look = k; m.selected = id; shot(LanguagePicker(model: m) {}, "\(l.id)-picker-\(k.rawValue)"); shot(CatMenu(model: m, yarnOut: false, throwYarn: {}, customize: {}, quit: {}), "\(l.id)-menu-\(k.rawValue)") }
-            for s in [Style.builtins[0], Style.builtins[12], Style.builtins[17]] { if let i = Still.image(s, act: .meow, t: 0.5, scale: 2) { Still.png(i, "\(dir)/\(l.id)-says-\(s.id).png") } }
+            for s in Style.builtins where ["midnight", "lihua", "voltpaw", "novahound"].contains(s.id) {
+                if let i = Still.image(s, act: .meow, t: 0.5, scale: 2) { Still.png(i, "\(dir)/\(l.id)-says-\(s.id).png") }
+            }
         }
         (m.language, m.selected, m.look) = was
     }

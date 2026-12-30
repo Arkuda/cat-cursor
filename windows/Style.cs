@@ -5,16 +5,38 @@ using System.Linq;
 using System.Reflection;
 
 // Member names match the Mac app's styles.json, so styles can be shared between the two.
-enum Animal { cat, fox, bunny, bear, dog, picture }
-enum Pattern { solid, tabby, tuxedo, patches, points, spots }
-enum Accessory { none, collar, bow, santa }
+enum Animal { cat, fox, bunny, bear, dog, picture, corgi, hamster }
+enum Pattern { solid, tabby, tuxedo, patches, points, spots, suit, hood, belly, stripe, mantle, piebald, brows, smoky, lihua }
+enum Accessory { none, collar, bow, santa, cape }
+
+/// What tells one pet rodent from another, all from 0 to 1. All zero is a hamster; long, pointed and with a tail is a rat.
+struct Rodent
+{
+    public float length, snout, tail;
+    /// Hamsters carry food in their cheeks. Rats and mice, the ones with a long tail, can't.
+    public bool Pouches => tail < 0.2f;
+    public override string ToString() => string.Join(" ", new[] { length, snout, tail }.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    public Dictionary<string, object> ToJson() => new Dictionary<string, object> { ["length"] = length, ["snout"] = snout, ["tail"] = tail };
+    public static Rodent FromJson(IDictionary<string, object> d)
+    {
+        float N(string k) { float x = d.TryGetValue(k, out var v) && v != null ? Convert.ToSingle(v) : 0; return float.IsNaN(x) || float.IsInfinity(x) ? 0 : x; }
+        return new Rodent { length = N("length"), snout = N("snout"), tail = N("tail") };
+    }
+}
 
 /// Everything that makes one character look different from another. Colours are "RRGGBB".
 sealed class Style
 {
     public string id = Guid.NewGuid().ToString().ToUpperInvariant(), name = "Midnight";
     public Animal animal = Animal.cat;
+    // Older apps read the base tabby pattern and ignore its optional variant.
     public Pattern pattern = Pattern.solid;
+    public string tabbyVariant;
+    public Pattern Coat
+    {
+        get => pattern == Pattern.tabby && tabbyVariant == "lihua" ? Pattern.lihua : pattern;
+        set { pattern = value == Pattern.lihua ? Pattern.tabby : value; tabbyVariant = value == Pattern.lihua ? "lihua" : null; }
+    }
     public string fur = "050505", fur2 = "2A2A2A", eye = "E5B437", pupil = "050505";
     public float pupilSize = 0.68f, eyeSize = 1;
     public string outline = "FAFAF7";
@@ -24,13 +46,25 @@ sealed class Style
     public string accent = "E5B437";
     public Accessory accessory = Accessory.none;
     public string accessoryColor = "D8392F";
-    public float chub = 1, head = 1, ears = 1, tail = 1, fluff = 1;
+    public float chub = 1, head = 1, ears = 1, tail = 1, fluff = 1, hair = 0;
     public string word = "MEOW!", emoji = "\U0001F438", imageFile = null;
+    public Power hero = Power.none;
+    public bool Suited => pattern == Pattern.suit || pattern == Pattern.hood;
+    public bool? pinkPaws = null;       // hamsters only; null = as in nature: bare pink feet under a pale belly, furry ones with a hint of pink on dwarf hamsters
+    public Rodent? rodent = null;
+    public Rodent Build { get => rodent.GetValueOrDefault(); set => rodent = value; }
+    public Rodent? Kin => animal == Animal.hamster ? Build : (Rodent?)null;      // for the Animator: who moves like a rodent
+    public bool BarePaws => pinkPaws ?? (pattern == Pattern.belly || pattern == Pattern.mantle || pattern == Pattern.piebald);
+    public bool BareTail => fluff < 1.3f && (BarePaws || Build.tail > 0.02f);
+    /// The patterns to choose from. Two of them are drawn on a rodent's body only.
+    public static Pattern[] Made(Animal a) => ((Pattern[])Enum.GetValues(typeof(Pattern))).Where(p => a == Animal.hamster || p != Pattern.piebald && p != Pattern.brows).ToArray();
+    public void FitPattern() { if (!Made(animal).Contains(pattern)) pattern = pattern == Pattern.piebald ? Pattern.patches : Pattern.belly; }
 
     public static string[] AnimalLabels => Enum.GetNames(typeof(Animal)).Select(n => Lang.L("animal." + n)).ToArray();
-    public static string[] PatternLabels => Enum.GetNames(typeof(Pattern)).Select(n => Lang.L("pattern." + n)).ToArray();
+    public static string[] PatternLabels(Animal a) => Made(a).Select(n => Lang.L("pattern." + n)).ToArray();
     public static string[] AccessoryLabels => Enum.GetNames(typeof(Accessory)).Select(n => Lang.L("wear." + n)).ToArray();
-    public static string Word(Animal a) => new[] { "MEOW!", "YIP!", "SQUEAK!", "ROAR!", "WOOF!", "HEY!" }[(int)a];
+    public static string[] PowerLabels => Enum.GetNames(typeof(Power)).Select(n => Lang.L("power." + n)).ToArray();
+    public static string Word(Animal a) => new[] { "MEOW!", "YIP!", "SQUEAK!", "ROAR!", "WOOF!", "HEY!", "WOOF!", "SQUEAK!" }[(int)a];
 
     public static readonly Style[] Builtins = {
         new Style { id = "midnight" },
@@ -43,8 +77,26 @@ sealed class Style
         new Style { id = "bunny", name = "Bunny", animal = Animal.bunny, fur = "FFF9F3", fur2 = "F3DCD3", eye = "3A2B2B", pupil = "241919", pupilSize = 0.9f, outline = "D9C6BF", inner = "F6B8BE", nose = true, accent = "F08CA0", word = "SQUEAK!" },
         new Style { id = "bear", name = "Bear", animal = Animal.bear, fur = "8A5A3A", fur2 = "D9B48C", eye = "20130C", pupil = "160C07", pupilSize = 0.9f, eyeSize = 0.8f, inner = "D9B48C", nose = true, chub = 1.18f, word = "ROAR!" },
         new Style { id = "puppy", name = "Puppy", animal = Animal.dog, pattern = Pattern.patches, fur = "FFF4E2", fur2 = "A86A3D", eye = "2A1B12", pupil = "1B110B", pupilSize = 0.9f, outline = "CDB79C", inner = "A86A3D", nose = true, accessory = Accessory.collar, accessoryColor = "3E8EDE", word = "WOOF!" },
+        new Style { id = "corgi", name = "Corgi", animal = Animal.corgi, pattern = Pattern.tuxedo, fur = "CA8C51", fur2 = "FFFAEF", inner = "87512F", eye = "39271F", pupil = "161419", eyeSize = .91f, pupilSize = .94f, outline = "EFDCC1", nose = true, chub = 1.04f, accessory = Accessory.collar, accessoryColor = "C51932", word = "WOOF!" },
+        // Hamsters: `inner` also colours bare paws and the stub of a tail.
+        new Style { id = "syrian", name = "Syrian", animal = Animal.hamster, pattern = Pattern.belly, fur = "E39A4B", fur2 = "FFF8EC", eye = "1C120D", pupil = "120B08", pupilSize = 0.9f, outline = "D8C3A5", inner = "F2A9A0", nose = true, accent = "F08CA0", word = "SQUEAK!" },
+        new Style { id = "djungarian", name = "Djungarian", animal = Animal.hamster, pattern = Pattern.stripe, fur = "A39A92", fur2 = "3F3835", eye = "17110F", pupil = "0E0A09", pupilSize = 0.9f, inner = "EDB3AC", nose = true, accent = "F08CA0", chub = 1.06f, word = "SQUEAK!" },
+        new Style { id = "pudding", name = "Pudding", animal = Animal.hamster, fur = "FBD98B", fur2 = "FFF6E0", eye = "2A1410", pupil = "1A0C0A", pupilSize = 0.9f, outline = "D9BE8C", inner = "F6B0A6", nose = true, accent = "F08CA0", chub = 1.12f, word = "SQUEAK!" },
+        new Style { id = "roborovski", name = "Roborovski", animal = Animal.hamster, pattern = Pattern.brows, fur = "D2A878", fur2 = "FFFDF8", eye = "17110F", pupil = "0E0A09", pupilSize = 0.9f, outline = "D3BFA4", inner = "EDB9AE", nose = true, accent = "F08CA0", chub = 0.94f, ears = 1.12f, word = "SQUEAK!" },
+        new Style { id = "piebald", name = "Piebald Syrian", animal = Animal.hamster, pattern = Pattern.piebald, fur = "3B3436", fur2 = "FFFCF6", eye = "17110F", pupil = "0E0A09", pupilSize = 0.9f, outline = "D5CCC4", inner = "EFB0A8", nose = true, accent = "F08CA0", chub = 1.04f, word = "SQUEAK!" },
+        new Style { id = "fancyrat", name = "Fancy Rat", animal = Animal.hamster, pattern = Pattern.mantle, fur = "55505A", fur2 = "FDFAF5", eye = "17110F", pupil = "0E0A09", pupilSize = 0.9f, eyeSize = 0.85f, inner = "EFB0A8", nose = true, accent = "F08CA0", head = 0.9f, ears = 1.1f, word = "SQUEAK!", rodent = new Rodent { length = 0.85f, snout = 0.75f, tail = 0.85f } },
         new Style { id = "santa", name = "Santa Paws", accessory = Accessory.santa },
         new Style { id = "frog", name = "Emoji", animal = Animal.picture, word = "RIBBIT!" },
+        // Heroes: fur2 is the suit, accessoryColor the cape and boots, accent the power.
+        new Style { id = "voltpaw", name = "Voltpaw", pattern = Pattern.hood, fur = "FFD9A0", fur2 = "4B2A9B", eye = "FFFFFF", pupil = "1B1036", pupilSize = 0.72f, inner = "FFC83D", nose = true, accent = "27C4F5", accessory = Accessory.cape, accessoryColor = "FFC21F", word = "ZAP!", hero = Power.lightning },
+        new Style { id = "emberfox", name = "Emberfox", animal = Animal.fox, pattern = Pattern.suit, fur = "E2642B", fur2 = "2C2A33", eye = "FFFFFF", pupil = "1A0E0A", pupilSize = 0.75f, eyeSize = 0.95f, inner = "3A2019", nose = true, accent = "FF7A1A", accessory = Accessory.cape, accessoryColor = "E8352B", ears = 1.05f, tail = 1.05f, fluff = 2.6f, word = "FWOOSH!", hero = Power.fire },
+        new Style { id = "frostbun", name = "Frostbun", animal = Animal.bunny, pattern = Pattern.suit, fur = "FFFFFF", fur2 = "3D8FD1", eye = "FFFFFF", pupil = "123A5E", pupilSize = 0.78f, outline = "D3E6F2", inner = "A9DCF5", nose = true, accent = "5BC4F0", accessory = Accessory.cape, accessoryColor = "BFEAFB", word = "BRRR!", hero = Power.ice },
+        new Style { id = "bouldor", name = "Bouldor", animal = Animal.bear, pattern = Pattern.suit, fur = "A8704A", fur2 = "1F8A63", eye = "FFFFFF", pupil = "160C07", pupilSize = 0.75f, eyeSize = 0.9f, inner = "D9B48C", nose = true, accent = "E0A03A", accessory = Accessory.cape, accessoryColor = "E8702A", chub = 1.24f, word = "BOOM!", hero = Power.quake },
+        new Style { id = "duskclaw", name = "Duskclaw", pattern = Pattern.hood, fur = "8D8797", fur2 = "1E1B2B", eye = "7CF0B4", pupil = "10131A", pupilSize = 0.5f, inner = "4A3F6B", accent = "7A4FE0", accessory = Accessory.cape, accessoryColor = "5038B0", word = "POOF!", hero = Power.shadow },
+        new Style { id = "novahound", name = "Novahound", animal = Animal.dog, pattern = Pattern.suit, fur = "FFF4E2", fur2 = "0F8B8D", eye = "FFFFFF", pupil = "1B110B", pupilSize = 0.78f, outline = "CDB79C", inner = "A86A3D", nose = true, accent = "FFC933", accessory = Accessory.cape, accessoryColor = "F0569A", word = "TA-DA!", hero = Power.stars },
+        // Drawn after photos of the real Simba.
+        new Style { id = "simba", name = "Simba", pattern = Pattern.smoky, fur = "B3B4B9", fur2 = "FAF8F5", eye = "D3A62B", pupil = "15130F", pupilSize = 0.72f, eyeSize = 0.96f, outline = "FFFFFF", inner = "A38A8B", nose = true, chub = 1.32f, head = 1.1f, ears = 0.64f, tail = 0.98f, fluff = 3, hair = 1 },
+        new Style { id = "lihua", name = "Lihua", Coat = Pattern.lihua, fur = "71614F", fur2 = "221E1B", eye = "B4C580", pupil = "171715", pupilSize = 0.68f, eyeSize = 1.04f, inner = "938481", nose = true, ears = 1.06f },
     };
     /// What people read. A style is saved with its English words, and words somebody typed are never translated.
     public string Title { get { var b = Builtins.FirstOrDefault(x => x.id == id); return b != null && b.name == name ? Lang.L("style." + id) : name; } }
@@ -63,8 +115,8 @@ sealed class Style
         foreach (var f in Fields)
         {
             var v = f.GetValue(this);
-            if (v == null) continue;
-            d[f.Name] = v is Pattern p ? (int)p : v is Enum ? v.ToString() : v;
+            if (v == null || v is Power.none || f.Name == "hair" && hair == 0) continue;        // like the Mac app, which only writes a power that is there
+            d[f.Name] = v is Pattern p ? (int)p : v is Rodent r ? r.ToJson() : v is Enum ? v.ToString() : v;
         }
         return d;
     }
@@ -74,9 +126,10 @@ sealed class Style
         foreach (var f in Fields)
         {
             if (!d.TryGetValue(f.Name, out var v) || v == null) continue;
-            if (f.FieldType.IsEnum) { var e = Enum.Parse(f.FieldType, Convert.ToString(v)); if (Enum.IsDefined(f.FieldType, e)) f.SetValue(s, e); }
+            if (f.FieldType.IsEnum) { try { var e = Enum.Parse(f.FieldType, Convert.ToString(v)); if (Enum.IsDefined(f.FieldType, e)) f.SetValue(s, e); } catch (ArgumentException) { } }     // from a newer version: keep the rest of the style
             else if (f.FieldType == typeof(float)) { var x = Convert.ToSingle(v); if (!float.IsNaN(x) && !float.IsInfinity(x)) f.SetValue(s, x); }
-            else f.SetValue(s, Convert.ChangeType(v, f.FieldType));
+            else if (f.FieldType == typeof(Rodent?)) { if (v is IDictionary<string, object> r) s.rodent = Rodent.FromJson(r); }
+            else f.SetValue(s, Convert.ChangeType(v, Nullable.GetUnderlyingType(f.FieldType) ?? f.FieldType));
         }
         return s;
     }
@@ -86,14 +139,15 @@ sealed class Style
     static T Pick<T>(params T[] l) => l[R.Next(l.Length)];
     public static Style Surprise()
     {
-        var s = new Style { name = Pick(Lang.L("surprise.names").Split(',', '，', '、').Select(x => x.Trim()).Where(x => x != "").DefaultIfEmpty("Biscuit").ToArray()), animal = Pick(Animal.cat, Animal.cat, Animal.cat, Animal.fox, Animal.bunny, Animal.bear, Animal.dog) };
-        s.word = Word(s.animal); s.pattern = (Pattern)R.Next(6);
+        var s = new Style { name = Pick(Lang.L("surprise.names").Split(',', '，', '、').Select(x => x.Trim()).Where(x => x != "").DefaultIfEmpty("Biscuit").ToArray()), animal = Pick(Animal.cat, Animal.cat, Animal.cat, Animal.fox, Animal.bunny, Animal.bear, Animal.dog, Animal.hamster) };
+        s.word = Word(s.animal); s.Coat = Pick(Made(s.animal));
+        if (s.animal == Animal.hamster) s.rodent = new Rodent { length = (float)In(0, 1), snout = (float)In(0, 1), tail = R.Next(2) == 0 ? 0 : (float)In(0.3, 1) };
         double h = In(0, 1); bool dark = R.Next(2) == 0;
         s.fur = Hsb(h, In(0.15, 0.7), dark ? In(0.1, 0.35) : In(0.75, 1));
         s.fur2 = Hsb(h + In(-0.08, 0.08), In(0.2, 0.7), dark ? In(0.6, 1) : In(0.3, 0.6));
         s.eye = Hsb(h + 0.5, 0.65, 0.95); s.pupil = "101010"; s.pupilSize = (float)In(0.6, 0.85);
         s.inner = Hsb(0.98, 0.3, 0.92); s.nose = R.Next(2) == 0; s.accent = s.eye;
-        s.accessory = (Accessory)R.Next(4); s.accessoryColor = Hsb(h + 0.35, 0.75, 0.85);
+        s.accessory = (Accessory)R.Next(5); s.accessoryColor = Hsb(h + 0.35, 0.75, 0.85);
         s.chub = (float)In(0.88, 1.22); s.head = (float)In(0.9, 1.15); s.ears = (float)In(0.8, 1.25); s.tail = (float)In(0.7, 1.2);
         s.fluff = s.animal == Animal.fox ? 2.4f : (float)In(0.9, 1.9);
         return s;

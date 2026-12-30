@@ -6,7 +6,7 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 
 **[Download for Mac](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip)** · macOS 14 or later, Apple Silicon and Intel
 
-**[Download for Windows](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip)** · Windows 10 or 11, new and a little less tested
+**[Download for Windows](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip)** · Windows 7 SP1 or later, new and a little less tested
 
 [Watch the video](https://github.com/brocketdesign/cat-cursor/releases/latest/download/cat-cursor-square.mp4)
 
@@ -22,6 +22,18 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 2. Open **Cat Cursor.exe**. Windows shows a blue warning, because the app isn't signed (that needs a paid certificate). Click **More info > Run anyway**.
 
 There is nothing else to install. The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. The cat automatically hides and restores your normal pointer while a fullscreen app (including borderless games) is in the foreground, then returns when you switch away. To remove the app, quit it from that icon and delete the file.
+
+On Windows, **Hide in full-screen and borderless games** hides the cat while the focused window fills a monitor or a borderless window fills its work area. Chromium and Firefox windows keep the cat. Other full-screen apps can also trigger hiding.
+
+### Windows 7 SP1
+
+Three pieces that Windows 10 and 11 already include are needed on Windows 7:
+
+1. **.NET Framework 4.8** (the offline installer works without an internet connection).
+2. **KB4019990 (Platform Update)** — provides the Windows 7 build of `d3dcompiler_47.dll`. The Windows 10 build imports UCRT and will not load on Windows 7.
+3. **Segoe UI Emoji** (`seguiemj.ttf`) for emoji-based styles. Copy it from a Windows 10/11 machine and install it for your user account (right-click > Install).
+
+Windows 7 skips `D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`, `shcore.dll!GetDpiForMonitor` and `SHQueryUserNotificationState`: emoji draw monochrome, DPI comes from the screen DC, and remote-viewing mirror drivers cannot trick the app into hiding the cat. If WPF fails to start on an old display driver, set `HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration` to `1`.
 
 ## Turning it off
 
@@ -39,13 +51,19 @@ It also has a ball of yarn you can throw around the screen (in the same menu).
 
 ![Batting yarn, stalking a wind-up mouse, swatting a feather, hugging a plush fish](docs/toys.png)
 
-Leave the mouse alone for a few seconds and your cat starts to play. Pick its toy in the **Cursor** tab: a ball of yarn, a wind-up mouse, a feather, a plush fish, a surprise, or nothing.
+Leave the mouse alone for a few seconds and your cat starts to play. Pick its toy in the **Cursor** tab: a ball of yarn, a wind-up mouse, a feather, a plush fish, a surprise, or nothing. A hamster or rat gets a running wheel and walnuts instead.
 
-## 12 characters
+## Additional characters
+
+Meet Lihua (狸花), a brown tabby with tapered forehead stripes and a dark tail tip, alongside Simba, the heroes and the original characters. Choose **Lihua stripes** under **Pattern** to try the markings in your own colours.
 
 ![The built-in characters](docs/characters.png)
 
-## 6 superheroes (Mac only for now)
+## 6 pet rodents
+
+Syrian, Djungarian, Pudding, Roborovski and Piebald Syrian hamsters, and a fancy rat. They share one model: change its body length, snout, ears, tail and pattern to make your own.
+
+## 6 superheroes
 
 ![Voltpaw, Emberfox, Frostbun, Bouldor, Duskclaw and Novahound](docs/heroes.png)
 
@@ -57,7 +75,7 @@ Move fast or click to see their powers: lightning, fire, ice, earthquakes, shado
 
 ![The language picker, where every language has its own meow](docs/languages.png)
 
-English, 简体中文, Français, 日本語 and Español. The app follows your computer, and the speech bubble at the top of its window changes it.
+English, 简体中文, 繁體中文, Français, 日本語, Español, Türkçe, Deutsch, Русский, Українська, 한국어, Bahasa Indonesia and Tiếng Việt. The app follows your computer, and the speech bubble at the top changes the language.
 
 Yours isn't there? Click the speech bubble, then **Create a language…**. You get a small text file to translate, and **Add a language…** puts it in the app right away. To share it with everyone, see [how to translate](Languages/README.md).
 

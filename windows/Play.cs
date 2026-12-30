@@ -60,6 +60,7 @@ static class Toy
             case "ears": { double t = 30 - 25 * f; foreach (double x in new[] { 14.0, 38 }) { var e = Poly(x - 9, 42, x, t, x + 9, 42); g.DrawGeometry(null, Line(shade, 6), e); g.DrawGeometry(fur, Line(fur, 4), e); g.DrawGeometry(B(s.inner), null, Poly(x - 4, 40, x, t + 10, x + 4, 40)); } break; }
             case "tail": { var p = Curve(10, 42, 14 + 22 * f, 46, 22 + 22 * f, 40 - 10 * f, 18 + 18 * f, 34 - 26 * f); g.DrawGeometry(null, Line(shade, 9.5), p); g.DrawGeometry(null, Line(fur, 8), p); break; }
             case "fluff": { var p = Curve(13, 40, 32, 43, 39, 30, 32, 15); g.DrawGeometry(null, Line(shade, 6.5 + 17 * f), p); g.DrawGeometry(null, Line(fur, 5 + 17 * f), p); g.DrawLine(Line(two, 3 + 14 * f), new Point(33, 18), new Point(32, 14)); break; }
+            case "hair": for (int i = 0; i < 12; i++) { double a = i * Math.PI / 6, z = 14 + 9 * f; var p = Poly(26 + 12 * Math.Cos(a - 0.26), 26 + 12 * Math.Sin(a - 0.26), 26 + z * Math.Cos(a), 26 + z * Math.Sin(a), 26 + 12 * Math.Cos(a + 0.26), 26 + 12 * Math.Sin(a + 0.26)); g.DrawGeometry(null, Line(shade, 2.5), p); g.DrawGeometry(fur, Line(fur, 1), p); } Oval(fur, null, 26, 26, 14, 14); break;
             case "edge": { double r = 13 + 4 * f; Oval(null, Line(B("000000", 0.22), 2.5 + 8 * f), 26, 26, r, r); Oval(null, Line(B(s.outline), 1 + 8 * f), 26, 26, r, r); Oval(fur, null, 26, 26, 12, 12); break; }
             case "size": Paw(0.45 + 0.6 * f); break;
             case "opacity": g.PushOpacity(0.15 + 0.85 * f); Paw(0.95); g.Pop(); break;
@@ -124,6 +125,7 @@ sealed class Pic : FrameworkElement
 sealed class PlaySlider : Slider
 {
     readonly Model model; readonly string bit; double grab, push; DateTime from; bool live;
+    public Action Done;
     public PlaySlider(Model m, string b, double lo, double hi)
     {
         model = m; bit = b; Minimum = lo; Maximum = hi; SmallChange = (hi - lo) / 50; LargeChange = (hi - lo) / 10; Height = 40; Template = null; Focusable = true; FocusVisualStyle = Toy.Get("focus"); Cursor = System.Windows.Input.Cursors.Hand;
@@ -135,7 +137,8 @@ sealed class PlaySlider : Slider
     void Put(double x) => Value = Minimum + Math.Max(0, Math.Min(1, (x - grab - R) / Run)) * (Maximum - Minimum);
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { Focus(); CaptureMouse(); double x = e.GetPosition(this).X; grab = x - (R + F * Run); if (Math.Abs(grab) > R) grab = 0; Put(x); e.Handled = true; }
     protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (IsMouseCaptured) Put(e.GetPosition(this).X); }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { ReleaseMouseCapture(); e.Handled = true; }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (IsMouseCaptured) { ReleaseMouseCapture(); Done?.Invoke(); } e.Handled = true; }
+    protected override void OnKeyUp(KeyEventArgs e) { base.OnKeyUp(e); if (e.Key == Key.Left || e.Key == Key.Right || e.Key == Key.Up || e.Key == Key.Down || e.Key == Key.PageUp || e.Key == Key.PageDown || e.Key == Key.Home || e.Key == Key.End) Done?.Invoke(); }
     protected override void OnValueChanged(double old, double now)
     {
         base.OnValueChanged(old, now); InvalidateVisual(); if (model == null || !IsLoaded || !Toy.Moves || !Toy.Yarn(model)) return;
