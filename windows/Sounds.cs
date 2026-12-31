@@ -68,7 +68,7 @@ static class Sounds
     sealed class Wave { public Format f; public short[] samples; }
     static readonly Dictionary<string, Wave> cache = new Dictionary<string, Wave>();
     static readonly Dictionary<string, DateTime> began = new Dictionary<string, DateTime>();
-    static int playing;
+    static int playing, ownPcmPlaying;
 
     static Wave Load(string n)
     {
@@ -102,7 +102,11 @@ static class Sounds
     }
     static bool Out(string n, double volume)
     {
-        var w = Load(n); var f = w.f; var s = Array.ConvertAll(w.samples, x => (short)(x * volume));
+        return Out(Load(n), volume);
+    }
+    static bool Out(Wave w, double volume)
+    {
+        var f = w.f; var s = Array.ConvertAll(w.samples, x => (short)(x * volume));
         if (waveOutOpen(out var h, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0) != 0) return false;      // no speakers
         var pin = GCHandle.Alloc(s, GCHandleType.Pinned); int size = Marshal.SizeOf(typeof(Header)); var hdr = Marshal.AllocHGlobal(size);
         try
@@ -115,6 +119,43 @@ static class Sounds
         }
         finally { waveOutReset(h); waveOutUnprepareHeader(h, hdr, size); waveOutClose(h); pin.Free(); Marshal.FreeHGlobal(hdr); }
     }
+    // PCM WAV can be decoded without WPF media services (which may be absent on Windows Server).
+    // Only accept complete, aligned, 16-bit mono/stereo PCM; other formats use Windows' media player.
+    static Wave ReadPcm(string file)
+    {
+        if (!string.Equals(Path.GetExtension(file), ".wav", StringComparison.OrdinalIgnoreCase)) return null;
+        try
+        {
+            using (var r = new BinaryReader(File.OpenRead(file)))
+            {
+                var stream = r.BaseStream;
+                if (stream.Length < 44 || stream.Length > 32 * 1024 * 1024 || r.ReadUInt32() != 0x46464952) return null;
+                long end = 8L + r.ReadUInt32();
+                if (end > stream.Length || end < 44 || r.ReadUInt32() != 0x45564157) return null;
+                Format f = default; bool format = false; long data = -1; uint size = 0;
+                while (stream.Position + 8 <= end)
+                {
+                    uint id = r.ReadUInt32(), len = r.ReadUInt32(); long next = stream.Position + len + (len & 1);
+                    if (next > end) return null;
+                    if (id == 0x20746d66 && len >= 16)
+                    {
+                        f = new Format { tag = r.ReadUInt16(), channels = r.ReadUInt16(), rate = r.ReadUInt32(), bytes = r.ReadUInt32(), align = r.ReadUInt16(), bits = r.ReadUInt16() };
+                        format = true;
+                    }
+                    else if (id == 0x61746164 && data < 0) { data = stream.Position; size = len; }
+                    stream.Position = next;
+                }
+                if (!format || f.tag != 1 || f.channels < 1 || f.channels > 2 || f.bits != 16 || f.rate < 8000 || f.rate > 192000 ||
+                    f.align != f.channels * 2 || f.bytes != f.rate * f.align || data < 0 || size == 0 || size % f.align != 0) return null;
+                stream.Position = data; var bytes = r.ReadBytes((int)size); if (bytes.Length != size) return null;
+                var samples = new short[bytes.Length / 2]; Buffer.BlockCopy(bytes, 0, samples, 0, bytes.Length);
+                return new Wave { f = f, samples = samples };
+            }
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     // ---- own recordings: anything Windows can play, on a thread of its own because the player needs one with messages.
     static Dispatcher stage; static MediaPlayer player; static readonly object door = new object();
     static Dispatcher Stage()
@@ -128,11 +169,28 @@ static class Sounds
     public static void PlayFile(string file, double volume)
     {
         lock (began) { if (began.TryGetValue("own", out var t) && (DateTime.UtcNow - t).TotalSeconds < 0.45) return; began["own"] = DateTime.UtcNow; }
-        Stage().BeginInvoke(new Action(() => { player?.Close(); var p = player = new MediaPlayer { Volume = volume }; p.MediaEnded += (o, e) => p.Close(); p.Open(new Uri(file)); p.Play(); }));       // closed at the end, so the file isn't held
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                var pcm = ReadPcm(file);
+                if (pcm != null)
+                {
+                    if (Interlocked.CompareExchange(ref ownPcmPlaying, 1, 0) != 0) return;
+                    try { Out(pcm, volume); } finally { Volatile.Write(ref ownPcmPlaying, 0); }
+                    return;
+                }
+                Stage().BeginInvoke(new Action(() => { player?.Close(); var p = player = new MediaPlayer { Volume = volume }; p.MediaEnded += (o, e) => p.Close(); p.MediaFailed += (o, e) => p.Close(); p.Open(new Uri(file)); p.Play(); }));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        });       // closed at the end, so the file isn't held
     }
+    internal static bool IsPcm(string file) => ReadPcm(file) != null;
     /// Whether Windows can play it, and it has sound.
     public static bool Playable(string file)
     {
+        if (ReadPcm(file) != null) return true;
         var done = new ManualResetEvent(false); bool good = false; MediaPlayer p = null; var s = Stage();
         s.BeginInvoke(new Action(() => { p = new MediaPlayer { IsMuted = true }; p.MediaOpened += (o, e) => { good = p.HasAudio; done.Set(); }; p.MediaFailed += (o, e) => done.Set(); p.Open(new Uri(file)); }));
         done.WaitOne(8000); s.Invoke(new Action(() => p.Close())); return good;

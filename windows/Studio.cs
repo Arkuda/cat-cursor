@@ -222,7 +222,15 @@ sealed class Studio : Window
         Native.GdiFlush(); frame.WritePixels(new Int32Rect(0, 0, w, h), canvas.bits, w * h * 4, w * 4);
     }
 
-    static readonly Dictionary<string, BitmapSource> thumbs = new Dictionary<string, BitmapSource>();
+    static readonly Dictionary<string, LinkedListNode<KeyValuePair<string, BitmapSource>>> thumbs = new Dictionary<string, LinkedListNode<KeyValuePair<string, BitmapSource>>>();
+    static readonly LinkedList<KeyValuePair<string, BitmapSource>> thumbOrder = new LinkedList<KeyValuePair<string, BitmapSource>>();
+    static BitmapSource CachedThumb(string key, Func<BitmapSource> make)
+    {
+        if (thumbs.TryGetValue(key, out var hit)) { thumbOrder.Remove(hit); thumbOrder.AddLast(hit); return hit.Value.Value; }
+        var image = make();
+        if (thumbs.Count >= 150) { var old = thumbOrder.First; thumbs.Remove(old.Value.Key); thumbOrder.RemoveFirst(); }
+        thumbs[key] = thumbOrder.AddLast(new KeyValuePair<string, BitmapSource>(key, image)); return image;
+    }
     static BitmapSource Source(System.Drawing.Bitmap b)
     {
         using (b)
@@ -234,16 +242,13 @@ sealed class Studio : Window
     public static System.Drawing.Bitmap ThumbPicture(Style s, int px) => Still.Image(s, heading: -2.2f, scale: px / (s.animal == Animal.picture ? 136f : 142f) + 0.0001f, crop: s.animal == Animal.picture ? new System.Drawing.RectangleF(52, 40, 136, 136) : new System.Drawing.RectangleF(52, 38, 142, 142), tweak: p => { if (s.Build.tail > 0.02f && s.Kin != null) p.tailUp = 2.6f; return p; });
     static BitmapSource Thumb(Style s)
     {
-        if (thumbs.TryGetValue(s.Key, out var hit)) return hit;
-        if (thumbs.Count > 150) thumbs.Clear();
-        return thumbs[s.Key] = Source(ThumbPicture(s, 144));
+        return CachedThumb(s.Key, () => Source(ThumbPicture(s, 144)));
     }
 
     static BitmapSource Sign(Style s, int i)
     {
-        string key = "power " + i + s.accent + s.accessoryColor; if (thumbs.TryGetValue(key, out var hit)) return hit;
-        if (thumbs.Count > 150) thumbs.Clear();
-        return thumbs[key] = Source(Powers.Picture((Power)i, s, 100));
+        string key = "power " + i + s.accent + s.accessoryColor;
+        return CachedThumb(key, () => Source(Powers.Picture((Power)i, s, 100)));
     }
 
     void Refresh()
