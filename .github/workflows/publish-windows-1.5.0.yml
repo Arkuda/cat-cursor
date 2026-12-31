@@ -1,0 +1,52 @@
+name: Publish tested Windows 1.5.0
+on:
+  push:
+    branches: ['release/v1.5.0-windows']
+    paths: ['.github/workflows/publish-windows-1.5.0.yml']
+permissions: {}
+jobs:
+  publish:
+    if: github.repository == 'Arkuda/cat-cursor'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Arkuda/cat-cursor
+      SOURCE_SHA: d95fdb39fb60ee81427603ed12e1b90390bc4758
+      ARTIFACT_ID: '18290572567'
+    steps:
+      - name: Verify the exact successful build and extract the standalone EXE
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/52869099428" --jq '.conclusion + " " + .head_sha' | grep -Fx "success $SOURCE_SHA"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" --jq '.workflow_run.head_sha + " " + .name' | grep -Fx "$SOURCE_SHA windows"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > windows.zip
+          echo "668d7dc6493ca746125a580f78bbb93ec87b7da9daa9707053d67adf2004f82b  windows.zip" | sha256sum -c -
+          unzip -p windows.zip 'windows/out/Cat Cursor.exe' > Cat-Cursor-1.5.0-Windows.exe
+          test -s Cat-Cursor-1.5.0-Windows.exe
+          test "$(head -c 2 Cat-Cursor-1.5.0-Windows.exe)" = MZ
+          sha256sum Cat-Cursor-1.5.0-Windows.exe > Cat-Cursor-1.5.0-Windows.exe.sha256
+      - name: Publish community Windows release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v1.5.0 --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite"
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          Unofficial Windows community build of [Cat Cursor](https://github.com/brocketdesign/cat-cursor), based on Arkuda's fork. Credit to the original project and all contributors.
+
+          - Hide the pet during fullscreen and borderless games.
+          - New characters, visual effects, custom sounds, cursor/behaviour options and Russian localization.
+          - Integrates or adapts 34 community PRs. See [integration notes](https://github.com/Arkuda/cat-cursor/blob/d95fdb39fb60ee81427603ed12e1b90390bc4758/INTEGRATION.md).
+          - Includes the exact executable from the [successful Windows CI run](https://github.com/Arkuda/cat-cursor/actions/runs/52869099428). Automated build, logic, UI, fullscreen and launch checks passed; real games have not been independently tested.
+
+          Download and run the standalone Windows EXE. This is unsigned, not an official upstream release.
+          EOF
+          gh release create v1.5.0 --repo "$GH_REPO" --target "$SOURCE_SHA" --title "Cat Cursor 1.5.0 — Windows community fork" --notes-file notes.md Cat-Cursor-1.5.0-Windows.exe Cat-Cursor-1.5.0-Windows.exe.sha256
+          gh release view v1.5.0 --repo "$GH_REPO" --json url,tagName,isDraft,assets
