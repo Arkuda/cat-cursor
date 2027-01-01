@@ -23,8 +23,8 @@ jobs:
           set -euo pipefail
           app="build/Cat Cursor.app"
           exe="$app/Contents/MacOS/CatCursor"
-          lipo -verify_arch arm64 x86_64 "$exe"
-          lipo -archs "$exe"
+          lipo "$exe" -verify_arch arm64 x86_64
+          lipo "$exe" -archs
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict --verbose=2 "$app"
           test -s "$app/Contents/Resources/Cat.icns"
