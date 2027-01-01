@@ -1,0 +1,54 @@
+name: Publish tested macOS 1.5.0
+on:
+  push:
+    branches: ['release/v1.5.0-macos']
+    paths: ['.github/workflows/publish-macos-1.5.0.yml']
+permissions: {}
+jobs:
+  publish:
+    if: github.repository == 'Arkuda/cat-cursor'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Arkuda/cat-cursor
+      SOURCE_SHA: 3a5d7649703859e01f5b9887e3b728aaae6608c4
+      ARTIFACT_ID: '18427101117'
+      ZIP: Cat-Cursor-1.5.0-macOS.zip
+    steps:
+      - name: Verify the exact successful build and archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/53202479381" --jq '.conclusion + " " + .head_sha' | grep -Fx "success $SOURCE_SHA"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" --jq '.workflow_run.head_sha + " " + .name' | grep -Fx "$SOURCE_SHA Cat-Cursor-1.5.0-macOS"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          echo "f6082d03f32601180057840c12f21de8ca23fbba3cb35539781e7dbc5ca16ef6  artifact.zip" | sha256sum -c -
+          unzip -p artifact.zip "$ZIP" > "$ZIP"
+          unzip -p artifact.zip "$ZIP.sha256" > "$ZIP.sha256"
+          sha256sum -c "$ZIP.sha256"
+          unzip -t "$ZIP" | tail -n 2
+          python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.getinfo("Cat Cursor.app/Contents/MacOS/CatCursor").file_size > 0; assert z.getinfo("Cat Cursor.app/Contents/Info.plist").file_size > 0' "$ZIP"
+      - name: Append the Mac assets to the existing release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view v1.5.0 --repo "$GH_REPO" --json isDraft,assets,tagName --jq 'select(.isDraft == false and .tagName == "v1.5.0") | .assets[].name' | grep -Fx 'Cat-Cursor-1.5.0-Windows.exe'
+          gh release upload v1.5.0 --repo "$GH_REPO" "$ZIP" "$ZIP.sha256"
+          gh release view v1.5.0 --repo "$GH_REPO" --json body --jq .body > notes.md
+          if ! grep -Fq '## macOS build' notes.md; then
+            cat >> notes.md <<'EOF'
+
+          ## macOS build
+          Universal app for Apple Silicon and Intel, macOS 14+. Extract Cat-Cursor-1.5.0-macOS.zip and move Cat Cursor.app to Applications.
+          
+          Built from [the Mac build branch](https://github.com/Arkuda/cat-cursor/commit/3a5d7649703859e01f5b9887e3b728aaae6608c4) with only CI and test initialization changes relative to the 1.5.0 source. The [successful macOS CI](https://github.com/Arkuda/cat-cursor/actions/runs/53202479381) verified both architectures, archive integrity, ad-hoc signature, 13 language files and 191 automated checks. Apple Silicon runtime and real games were not independently tested. Windows-only changes do not imply Mac feature parity.
+          
+          Ad-hoc signed, not notarized by Apple. SHA-256 checksum provided.
+          EOF
+            gh release edit v1.5.0 --repo "$GH_REPO" --title "Cat Cursor 1.5.0 — Windows & macOS community fork" --notes-file notes.md
+          fi
+          gh release view v1.5.0 --repo "$GH_REPO" --json url,tagName,isDraft,assets
