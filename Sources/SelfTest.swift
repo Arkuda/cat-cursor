@@ -128,7 +128,25 @@ enum SelfTest {
         for _ in 0..<200 { let r = Style.random(); if (try? JSONDecoder().decode(Style.self, from: JSONEncoder().encode(r))) != r { check("style round trip", false) } }
         f = fresh(); _ = run(0.6, f) { _, _ in at(900, 500) }; _ = run(1.5, f) { _, _ in at(900, 500) }
         check("turns back to face you", abs(wrapAngle(f.anim.heading + 0.8)) < 0.1, "\(f.anim.heading)")
+        // Match the Windows slider: 0 preserves the original 33-unit reach, 100 adds 100 rig units.
+        let closeCat = fresh(), farCat = fresh(); farCat.extraGap = 100
+        _ = run(2, closeCat) { _, _ in at(500, 500) }; _ = run(2, farCat) { _, _ in at(500, 500) }
+        check("extra distance increases actual follower separation", farCat.gap > closeCat.gap + 40, "near=\(closeCat.gap), far=\(farCat.gap)")
+        let extendedPaw = projectGround(cos(farCat.anim.heading) * 133, sin(farCat.anim.heading) * 133)
+        check("maximum extra distance follows the projected 133-unit reach", hypot(farCat.pos.x + CGFloat(extendedPaw.x) * farCat.size - 500, farCat.pos.y + CGFloat(extendedPaw.y) * farCat.size - 501) < 2)
         if ProcessInfo.processInfo.environment["CATCURSOR_DIR"] != nil {
+            let defaults = UserDefaults(suiteName: "local.catcursor.test")!
+            let savedGap = defaults.object(forKey: "extraGap")
+            defaults.removeObject(forKey: "extraGap")
+            let gapModel = Model()
+            check("new installation retains the original distance", gapModel.extraGap == 0)
+            gapModel.setExtraGap(62.6)
+            check("extra distance is rounded and remembered", gapModel.extraGap == 63 && Model().extraGap == 63)
+            gapModel.setExtraGap(-20); check("extra distance clamps to minimum", gapModel.extraGap == 0)
+            gapModel.setExtraGap(200); check("extra distance clamps to maximum", gapModel.extraGap == 100)
+            gapModel.setExtraGap(.nan); check("nonfinite extra distance falls back to original", gapModel.extraGap == 0)
+            defaults.set(150, forKey: "extraGap"); check("stored extra distance clamps on startup", Model().extraGap == 100)
+            if let savedGap { defaults.set(savedGap, forKey: "extraGap") } else { defaults.removeObject(forKey: "extraGap") }
             let q = Model(), was = (q.sounds, q.soundVolume, q.mutedSounds); q.sounds = false; q.soundVolume = 0.3; q.setSound(.purr, false); q.setSound(.click, true)
             check("sound settings are remembered", { let r = Model(); return !r.sounds && r.soundVolume == 0.3 && !r.soundOn(.purr) && r.soundOn(.click) }()); (q.sounds, q.soundVolume, q.mutedSounds) = was
             let wasShot = q.hideInScreenshots; q.hideInScreenshots = true
@@ -199,6 +217,26 @@ enum SelfTest {
             check("\(s.name): trail and tap", hero ? trail > 15 && most > 3 : trail == 0 && most == 0, "trail \(trail), tap \(most), slowest \(String(format: "%.2f", slow * 1000)) ms")
             go(45) { _, _ in at(500, 500) }; check("\(s.name): nothing left while asleep", p.empty)
             _ = trail
+        }
+        if ProcessInfo.processInfo.environment["CATCURSOR_DIR"] != nil {
+            let m = Model(), o = Overlay(); o.model = m
+            o.follower.jump(to: CGPoint(x: 500, y: 500))
+            defer { o.yarn.remove(); o.power.hide() }
+            func tick(_ secs: Double, _ g: (Int) -> MouseSample) { for i in 0..<Int(secs * 60) { _ = o.step(1 / 60, g(i)) { _, _ in } } }
+            // Drive the same model-to-overlay path used by CursorSettings, with a stationary pointer.
+            let oldGap = m.extraGap, oldSize = m.size, oldToy = m.toy, oldNaps = m.naps
+            m.toy = .none; m.naps = false
+            m.size = 72; m.setExtraGap(0); tick(2) { _ in at(500, 500) }
+            let near = o.follower.pos
+            m.setExtraGap(100); tick(2) { _ in at(500, 500) }
+            let far = o.follower.pos
+            check("overlay applies extra distance without restart", hypot(far.x - near.x, far.y - near.y) > 40)
+            m.size = 150; tick(2) { _ in at(500, 500) }
+            let scaledPaw = projectGround(cos(o.follower.anim.heading) * 133, sin(o.follower.anim.heading) * 133)
+            check("overlay extra distance scales with pet size", hypot(o.follower.pos.x + CGFloat(scaledPaw.x) * 1.5 - 500, o.follower.pos.y + CGFloat(scaledPaw.y) * 1.5 - 501) < 2)
+            m.size = 72; m.setExtraGap(0); tick(2) { _ in at(500, 500) }
+            check("overlay returns to original distance live", hypot(o.follower.pos.x - near.x, o.follower.pos.y - near.y) < 2)
+            m.size = oldSize; m.setExtraGap(oldGap); m.toy = oldToy; m.naps = oldNaps
         }
         // Invisible overlay should stop drawing and drop frame rate.
         if ProcessInfo.processInfo.environment["CATCURSOR_DIR"] != nil {

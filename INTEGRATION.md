@@ -37,7 +37,7 @@ Based on upstream `320436985a25f86e9e4518ab54f4dce4d7f83117` and #11 from Arkuda
 | [#64](https://github.com/brocketdesign/cat-cursor/pull/64) | Integrated | feat(mac): add option to hide cat cursor in screenshots (#57) – Merged. |
 | [#65](https://github.com/brocketdesign/cat-cursor/pull/65) | Integrated | Add Ukrainian (Українська) localization – Merged. |
 | [#66](https://github.com/brocketdesign/cat-cursor/pull/66) | Deferred / alternative | feat(mac): add follow speed slider (#21) – Non-Windows or conflicts with integrated changes; not required for Windows build. |
-| [#67](https://github.com/brocketdesign/cat-cursor/pull/67) | Deferred / alternative | feat(mac): add cursor distance slider (#12) – Non-Windows or conflicts with integrated changes; not required for Windows build. |
+| [#67](https://github.com/brocketdesign/cat-cursor/pull/67) | Adapted in macOS 1.5.1 | Cursor distance implemented with the Windows #110 extra-gap semantics (0–100; default 0). |
 | [#68](https://github.com/brocketdesign/cat-cursor/pull/68) | Deferred / alternative | feat(mac): add opacity slider while typing (#13) – Non-Windows or conflicts with integrated changes; not required for Windows build. |
 | [#69](https://github.com/brocketdesign/cat-cursor/pull/69) | Deferred / alternative | Add Ukrainian translation – #65 chosen as Ukrainian translation. |
 | [#70](https://github.com/brocketdesign/cat-cursor/pull/70) | Deferred / alternative | feat(linux): add KDE Wayland support – Non-Windows or conflicts with integrated changes; not required for Windows build. |

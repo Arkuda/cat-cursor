@@ -1,7 +1,7 @@
 name: macOS universal app
 on:
   push:
-    branches: [build/macos-1.5.0]
+    branches: [build/macos-1.5.1]
 permissions:
   contents: read
 jobs:
@@ -26,6 +26,7 @@ jobs:
           lipo "$exe" -verify_arch arm64 x86_64
           lipo "$exe" -archs
           plutil -lint "$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 1.5.1
           codesign --verify --deep --strict --verbose=2 "$app"
           test -s "$app/Contents/Resources/Cat.icns"
           test -s "$app/Contents/Resources/Languages/ru.json"
@@ -34,16 +35,16 @@ jobs:
           mkdir -p build/verified
           ditto -x -k build/Cat-Cursor.zip build/verified
           codesign --verify --deep --strict --verbose=2 "build/verified/Cat Cursor.app"
-          cp build/Cat-Cursor.zip build/Cat-Cursor-1.5.0-macOS.zip
+          cp build/Cat-Cursor.zip build/Cat-Cursor-1.5.1-macOS.zip
           cd build
-          shasum -a 256 Cat-Cursor-1.5.0-macOS.zip > Cat-Cursor-1.5.0-macOS.zip.sha256
+          shasum -a 256 Cat-Cursor-1.5.1-macOS.zip > Cat-Cursor-1.5.1-macOS.zip.sha256
       - name: Save verified macOS package
         uses: actions/upload-artifact@v4
         with:
-          name: Cat-Cursor-1.5.0-macOS
+          name: Cat-Cursor-1.5.1-macOS
           path: |
-            build/Cat-Cursor-1.5.0-macOS.zip
-            build/Cat-Cursor-1.5.0-macOS.zip.sha256
+            build/Cat-Cursor-1.5.1-macOS.zip
+            build/Cat-Cursor-1.5.1-macOS.zip.sha256
           if-no-files-found: error
       - name: Run app logic tests
         run: |

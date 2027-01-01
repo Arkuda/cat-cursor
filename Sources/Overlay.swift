@@ -147,7 +147,7 @@ final class Overlay: NSObject {
     @discardableResult
     func step(_ dt: Double, _ m: MouseSample, draw: ((Animator, Style) -> Void)? = nil) -> Float {
         let k = CGFloat(model.size) / 100
-        follower.size = k; follower.allowSleep = model.naps; follower.toy = model.toy
+        follower.size = k; follower.extraGap = Float(model.extraGap); follower.allowSleep = model.naps; follower.toy = model.toy
         let wasP = follower.pos
         follower.step(dt, m)
 

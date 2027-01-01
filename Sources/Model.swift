@@ -11,6 +11,13 @@ final class Model: ObservableObject {
     @Published var enabled: Bool { didSet { d.set(enabled, forKey: "enabled"); onToggle?(enabled) } }
     @Published var size: Double { didSet { d.set(size, forKey: "size") } }
     @Published var opacity: Double { didSet { d.set(opacity, forKey: "opacity") } }
+    @Published private(set) var extraGap: Double { didSet { d.set(extraGap, forKey: "extraGap") } }
+    static let extraGapRange: ClosedRange<Double> = 0...100
+    private static func normalizedExtraGap(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return max(extraGapRange.lowerBound, min(extraGapRange.upperBound, value.rounded()))
+    }
+    func setExtraGap(_ value: Double) { extraGap = Self.normalizedExtraGap(value) }
     @Published var hidePointer: Bool { didSet { d.set(hidePointer, forKey: "hidePointer") } }
     @Published var showDot: Bool { didSet { d.set(showDot, forKey: "showDot") } }
     @Published var hideTyping: Bool { didSet { d.set(hideTyping, forKey: "hideTyping") } }
@@ -27,9 +34,9 @@ final class Model: ObservableObject {
     private var saving: DispatchWorkItem?
 
     init() {
-        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "hidePointer": true, "showDot": true, "hideTyping": true, "hideInScreenshots": false, "naps": true, "sounds": true, "soundVolume": 0.5])
+        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "extraGap": 0, "hidePointer": true, "showDot": true, "hideTyping": true, "hideInScreenshots": false, "naps": true, "sounds": true, "soundVolume": 0.5])
         selected = d.string(forKey: "selected") ?? "midnight"; enabled = d.bool(forKey: "enabled")
-        size = d.double(forKey: "size"); opacity = d.double(forKey: "opacity")
+        size = d.double(forKey: "size"); opacity = d.double(forKey: "opacity"); extraGap = Self.normalizedExtraGap(d.double(forKey: "extraGap"))
         hidePointer = d.bool(forKey: "hidePointer"); showDot = d.bool(forKey: "showDot"); hideTyping = d.bool(forKey: "hideTyping"); hideInScreenshots = d.bool(forKey: "hideInScreenshots"); naps = d.bool(forKey: "naps")
         sounds = d.bool(forKey: "sounds"); soundVolume = d.double(forKey: "soundVolume")
         mutedSounds = Set((d.stringArray(forKey: "mutedSounds") ?? []).compactMap(SoundKind.init(rawValue:)))
