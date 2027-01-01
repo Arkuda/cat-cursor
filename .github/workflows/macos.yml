@@ -1,0 +1,62 @@
+name: macOS universal app
+on:
+  push:
+    branches: [build/macos-1.5.0]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build universal macOS app
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcrun swiftc --version
+          /bin/zsh build.sh --no-install
+      - name: Verify packaged app
+        run: |
+          set -euo pipefail
+          app="build/Cat Cursor.app"
+          exe="$app/Contents/MacOS/CatCursor"
+          lipo -verify_arch arm64 x86_64 "$exe"
+          lipo -archs "$exe"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          test -s "$app/Contents/Resources/Cat.icns"
+          test -s "$app/Contents/Resources/Languages/ru.json"
+          python3 Languages/check.py
+          unzip -t build/Cat-Cursor.zip | tail -n 2
+          mkdir -p build/verified
+          ditto -x -k build/Cat-Cursor.zip build/verified
+          codesign --verify --deep --strict --verbose=2 "build/verified/Cat Cursor.app"
+          cp build/Cat-Cursor.zip build/Cat-Cursor-1.5.0-macOS.zip
+          cd build
+          shasum -a 256 Cat-Cursor-1.5.0-macOS.zip > Cat-Cursor-1.5.0-macOS.zip.sha256
+      - name: Run app logic tests
+        run: |
+          set -euo pipefail
+          export CATCURSOR_DIR="$(mktemp -d)"
+          mkdir -p build/test
+          "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest | tee build/test/logic.txt
+          ! grep -q '^FAIL ' build/test/logic.txt
+          grep -q '^PASS ' build/test/logic.txt
+      - name: Save verified macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cat-Cursor-1.5.0-macOS
+          path: |
+            build/Cat-Cursor-1.5.0-macOS.zip
+            build/Cat-Cursor-1.5.0-macOS.zip.sha256
+          if-no-files-found: error
+      - name: Save test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macOS-test-output
+          path: build/test
+          if-no-files-found: ignore
